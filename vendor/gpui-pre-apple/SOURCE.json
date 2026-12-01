@@ -1,31 +1,31 @@
 {
   "package": "gpui-pre-apple",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "source": "crates.io published archive",
-  "archive_url": "https://static.crates.io/crates/gpui-pre-apple/gpui-pre-apple-0.3.14.crate",
+  "archive_url": "https://static.crates.io/crates/gpui-pre-apple/gpui-pre-apple-0.3.15.crate",
   "license": "Apache-2.0 (LICENSE-APACHE retained)",
-  "archive_sha256": "1f1a823038fb3da6b9661135f5f8a5d8954c6ab1bda0670185485a13291087aa",
+  "archive_sha256": "37ade52bf2059ba94ee7f28717c7ebf08a826aca63c9a0590bd40564ed9fce09",
   "upstream_files": {
-    "Cargo.lock": "12253137418f1d268b4dcc93183cebdd86e5048f53e553b838db1f0da50ba799",
-    "Cargo.toml": "ddf0f306add51f6768a004b5d49a5fa5b6c80f562397932e72cd30aef8da6681",
-    "Cargo.toml.orig": "bcbd2776b7fadf1377d4d97ca48b90369cf7a66765f100f8c00b5b3f2b33f407",
+    "Cargo.lock": "1f42406e913c50eb138b69edec7ca2885afe3cf1f8c99a1961dad7a90c35ad29",
+    "Cargo.toml": "983b7410f056d72e97445848c8df779e067053a2507f819fc6d96dd580709489",
+    "Cargo.toml.orig": "a9380df2e016af410490ca548bad1f45e4d33c1f1bb34acbc6bcacbac9c159c2",
     "LICENSE-APACHE": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a",
-    "build.rs": "6d43379e3a58d1ce79969bf37550be238513af2b91329e1789c95e87896040a7",
+    "build.rs": "5cb7de174e0ef0d9e7fde557d4ea9700022bdaddd262deaf5f7e2fc383f5b24d",
     "src/dispatcher.rs": "21ec54613d48cd3c419f2f694f75460d1019491c2406a7ed4dfa3374c84824cf",
-    "src/display_link.rs": "7230f23601a50a518816dd7c71ecbcab723dfc6d57ed68f8671975d2098043b0",
+    "src/display_link.rs": "48fe7fc0d9148374ae5d5ce0435847f9f46a3350563e1321ca67a877b08ddce4",
     "src/gpui_apple.rs": "699d1bb1676ad55b8edca5020896b00c31c3de901a677227a102cdfcb5960563",
     "src/keychain.rs": "636ce5b08fe6e939dfef73fafc3be719b21b35da356a7d7053afe4dbf4d6f71c",
     "src/metal_atlas.rs": "0889f2ff0ec3091bc0749ea629b4c87eab2c6253f84cb459693895a48dcb1e73",
-    "src/metal_renderer.rs": "64201d570e438915f2ded90ee4f22bd8c724e356f49fefb06bb43c6508870de0",
+    "src/metal_renderer.rs": "1a0f32f6bfe8f815bf13d7399b9c6b0c036ca49e7a8c2d8df67e74f45bdd1419",
     "src/open_type.rs": "bc827c157fdce50125b158adb595b665d82f38b62fc6b3a9693c65abae640453",
     "src/process_info.rs": "533288f7707bfeaeea53f753d25c7af676235ebff57910bb79331f68492be139",
     "src/shaders.metal": "bb86d60f6e04c4ecf0994da41a9dfa4eb169679c6c93482b08fc956a28c292ec",
     "src/text_system.rs": "5f59742a4396eeec97b06ed8515967713c67f37b74996c8631495015515c0732",
     "vendor/gpui/src/color.rs": "4292aa1a2bbc56b653aaef0702726325f8efb93f16226320519e257c3ba8a839",
-    "vendor/gpui/src/geometry.rs": "895d78320dbdfa353e9941ce3b78284cbdc6a4727a0359838720cc05d09e8c0b",
-    "vendor/gpui/src/platform.rs": "d1e8a255e52c3566fb307a464b4a587c63137db1c72ec7a1f3e34ad4a88cfdce",
+    "vendor/gpui/src/geometry.rs": "38e761ff4bb379e3d7b79ddc2761490fa6ff11be7caccbc10893f4cacc3cf4be",
+    "vendor/gpui/src/platform.rs": "b5b96bdf1a6a8d9b0180de52ce2a495e7a5cf0beb9a8147321e3582a70e3f736",
     "vendor/gpui/src/scene.rs": "429fe7fa22dbd100206eecd8ed574c9b3302504e4501489fcf3eca3c4a8cf52d",
-    "vendor/gpui/src/window.rs": "ea102b04240ce0789afa954a8fc6a52253bcf2e37f171f242eea9c98f0f00e19"
+    "vendor/gpui/src/window.rs": "14c517ca5a60c5292c03820d3f7f371ed99716d039de3b917a384030bee7c53e"
   },
   "local_patches": [
     "Cargo.toml",
@@ -35,8 +35,8 @@
   ],
   "modified_files": {
     "Cargo.toml": {
-      "upstream_sha256": "ddf0f306add51f6768a004b5d49a5fa5b6c80f562397932e72cd30aef8da6681",
-      "local_sha256": "bbc0e90fc0cb88e668160a16b2f9a93731d9a3836312beb10741f04b7e2b1406",
+      "upstream_sha256": "983b7410f056d72e97445848c8df779e067053a2507f819fc6d96dd580709489",
+      "local_sha256": "aef12a28b3240e9c7fd4cd3e6c73d8f7fb0839ad87f5f96f894a3de05f08f4cc",
       "reason": "The font_fallback [[test]] (VENDORED.md)."
     },
     "src/open_type.rs": {
@@ -59,7 +59,7 @@
   },
   "removed_files": {
     "Cargo.lock": {
-      "upstream_sha256": "12253137418f1d268b4dcc93183cebdd86e5048f53e553b838db1f0da50ba799",
+      "upstream_sha256": "1f42406e913c50eb138b69edec7ca2885afe3cf1f8c99a1961dad7a90c35ad29",
       "reason": "Package-level lockfile not retained; the workspace Cargo.lock owns resolution."
     }
   },

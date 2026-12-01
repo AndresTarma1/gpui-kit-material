@@ -7,6 +7,29 @@ commit messages.
 
 Nothing yet.
 
+## gpui-kit-material 0.5.0 (2026-12-01)
+
+`gpui-kit-material` 0.5.0 follows `gpui-kit` 0.12.0 (with `gpui-base` 0.12.0, `gpui-pre`
+0.3.15 and `gpui-fast` 0.1.20) and `gpui-material-symbols` 0.4.0, and requires
+`gpui-kit-material-color` 0.1.1 (unchanged, so not released again). Kit 0.12 is a minor
+release with breaking changes, so this is one too. No Material API changes.
+
+### Changed
+
+- Depend on `gpui-kit` and `gpui-base` 0.12.0 and `gpui-material-symbols` 0.4.0. Use
+  `gpui-kit = "0.12.0"` in your application so that one Kit, GPUI and icon set resolve.
+- With the `gpui-fast` feature, `gpui-fast` is pinned to `=0.1.20`, the release Kit
+  0.12.0 names.
+- Minimum Rust is 1.100: Kit 0.12.0's engine crates use `str::trim_prefix`, stable since
+  then.
+- Kit 0.12 adds a default `web-threads` feature for its Web platform; the library keeps
+  Kit's defaults, so a published browser build still needs Kit's nightly toolchain.
+- On the GPUI Fast backend, a focus handle tracked by two elements is now one tab stop,
+  so Shift+Tab leaves it (gpui-kit#3612, fixed in `gpui-fast` 0.1.20). No Material widget
+  tracks a handle twice.
+- The consumer patch set (docs/ARCHITECTURE.md) moves to this release's revision, with
+  the same engine patches rebased onto `gpui-pre` 0.3.15 and `gpui-fast` 0.1.20.
+
 ## gpui-kit-material 0.4.0 (2026-11-26)
 
 `gpui-kit-material` 0.4.0 builds on `gpui-kit` 0.11.0 and requires

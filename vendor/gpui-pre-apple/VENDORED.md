@@ -1,10 +1,10 @@
 # Source
 
-This directory vendors `gpui-pre-apple` 0.3.14 from crates.io:
-<https://crates.io/crates/gpui-pre-apple/0.3.14>.
+This directory vendors `gpui-pre-apple` 0.3.15 from crates.io:
+<https://crates.io/crates/gpui-pre-apple/0.3.15>.
 
 Published archive SHA-256:
-`1f1a823038fb3da6b9661135f5f8a5d8954c6ab1bda0670185485a13291087aa`.
+`37ade52bf2059ba94ee7f28717c7ebf08a826aca63c9a0590bd40564ed9fce09`.
 The upstream Apache 2.0 license is retained in `LICENSE-APACHE`. The nested
 `vendor/gpui` source is part of the published crate and supplies Metal shader
 build definitions.

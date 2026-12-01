@@ -1,6 +1,7 @@
-//! Tab order through the engine's lazy tab-stop index, against gpui-kit#3612. The index
-//! keeps upstream's results, so a focus handle registered twice still traps reverse
-//! Tab; Material registers none twice, and its roving widgets leave in both directions.
+//! Tab order through the engine's lazy tab-stop index, against gpui-kit#3612. gpui-fast
+//! 0.1.20 makes a focus handle registered twice one tab stop; the upstream backend
+//! (gpui-pre) still traps reverse Tab on it. Material registers none twice, and its
+//! roving widgets leave in both directions.
 extern crate gpui_kit as gpui;
 
 use core::prelude::v1::test;
@@ -29,10 +30,10 @@ impl Render for SharedFocus {
     }
 }
 
-/// The issue's own reproduction, pinned at upstream's open behavior: when upstream
-/// fixes it, the index must follow and the last assertion flips.
+/// The issue's own reproduction, pinned at each backend's behavior: fixed in gpui-fast,
+/// still open in gpui-pre. When gpui-pre fixes it, its branch flips too.
 #[gpui::test]
-fn reverse_tab_stays_on_a_shared_focus_handle_as_upstream_does(cx: &mut TestAppContext) {
+fn reverse_tab_on_a_shared_focus_handle_follows_the_backend(cx: &mut TestAppContext) {
     let (handle, focus) = cx.update(|cx| {
         gpui_kit::init(cx);
         let (handle, view) = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
@@ -56,8 +57,16 @@ fn reverse_tab_stays_on_a_shared_focus_handle_as_upstream_does(cx: &mut TestAppC
         assert_eq!(window.focused(cx), Some(focus.clone()));
         window.press("shift-tab", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("before").focused(), Some(false));
-        assert_eq!(window.focused(cx), Some(focus.clone()));
+        if gpui_kit::GPUI_FAST {
+            // gpui-fast 0.1.20 fixed the issue: a handle registered twice is one tab
+            // stop, so reverse Tab leaves it for the control before it.
+            assert_eq!(window.find("before").focused(), Some(true));
+            assert_ne!(window.focused(cx), Some(focus.clone()));
+        } else {
+            // gpui-pre 0.3.15 still traps reverse Tab on the shared handle.
+            assert_eq!(window.find("before").focused(), Some(false));
+            assert_eq!(window.focused(cx), Some(focus.clone()));
+        }
     })
     .unwrap();
 }
