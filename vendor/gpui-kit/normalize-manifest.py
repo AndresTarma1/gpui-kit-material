@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce the local manifest from the released, unmodified Kit checkout (tag v0.11.0)."""
+"""Reproduce the local manifest from the released, unmodified Kit checkout (tag v0.12.0)."""
 import hashlib
 import difflib
 import json
@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tomllib
 
-REVISION = 'e97fe438129c5e4ccab504f2e6fafd9a4e396bba'
+REVISION = '7fa360ad951364126c9d76b4842e2765b054c19f'
 REPOSITORY = 'https://github.com/longbridge/gpui-kit'
 source = Path(sys.argv[1]).resolve()
 destination = Path(__file__).resolve().parent
@@ -58,17 +58,18 @@ manifest = manifest.replace(
     '[target.\'cfg(not(any(target_os = "ios", target_os = "android", target_family = "wasm")))\'.dependencies]')
 wasm = '[target.\'cfg(target_family = "wasm")\'.dependencies]\n'
 for name in ['gpui_platform', 'gpui_web', 'gpui-fast-platform', 'gpui-fast-web']:
-    options = {'default-features': False}
-    if name.startswith('gpui-fast-'):
-        options['optional'] = True
+    # Every platform crate is optional: `gpui-pre` or `gpui-fast` selects it.
+    options = {'default-features': False, 'optional': True}
     wasm += f'{name} = {value(dependency(name, options))}\n'
 start = manifest.index('[target.\'cfg(target_family = "wasm")\'.dependencies]')
 end = manifest.index('[dev-dependencies]', start)
 manifest = manifest[:start] + wasm + '\n' + manifest[end:]
-manifest = manifest.replace('default = ["component", "assets"]', '''default = ["component", "assets"]
-# Explicit opt-in; default WASM builds use the single-threaded platform.
-# This restores upstream worker/atomics support and its toolchain/runtime requirements.
-multithreaded-web = ["gpui_platform/multithreaded", "gpui_web/multithreaded", "gpui-fast-platform?/multithreaded", "gpui-fast-web?/multithreaded"]''', 1)
+upstream_default = 'default = ["gpui-pre", "component", "assets", "x11", "web-threads"]'
+if upstream_default not in manifest:
+    raise SystemExit('The upstream default feature list changed; review web-threads')
+# Default WASM builds use the single-threaded platform, on stable Rust. `web-threads`
+# stays an explicit opt-in to upstream's worker/atomics support and its nightly toolchain.
+manifest = manifest.replace(upstream_default, 'default = ["gpui-pre", "component", "assets", "x11"]', 1)
 # Parse the result before writing: no workspace inheritance may remain.
 parsed = tomllib.loads(manifest)
 assert parsed['package']['edition'] == '2024'
