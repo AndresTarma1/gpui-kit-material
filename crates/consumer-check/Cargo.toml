@@ -15,14 +15,14 @@ gpui-fast = ["gpui-kit/gpui-fast", "gpui-kit-material/gpui-fast", "gpui-fps/gpui
 
 [dependencies]
 # `profiler` is what the engine rules in CI's consumer step test.
-gpui-kit = { version = "0.11.0", features = ["profiler"] }
+gpui-kit = { version = "0.12.0", features = ["profiler"] }
 gpui-fps = "0.11.0"
 gpui-kit-material = { path = "../material", default-features = false, features = ["full", "serde", "embedded-symbols"] }
 
 # Lets `cargo test -p consumer-check -p gpui-pre --lib` run the engine tests as a
 # consumer's engine builds them.
 [dev-dependencies]
-gpui-kit = { version = "0.11.0", features = ["test-support"] }
+gpui-kit = { version = "0.12.0", features = ["test-support"] }
 
 [workspace]
 

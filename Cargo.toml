@@ -16,7 +16,7 @@ gpui-kit-material-color = { path = "crates/color", version = "0.1.1", default-fe
 
 # Kit owns application initialization and the Component layer; GPUI and Base must be
 # shared, so Base is the same release.
-gpui-kit = "0.11.0"
+gpui-kit = "0.12.0"
 # Base supplies presentation capabilities not exposed by Component; Kit selects
 # its engine backend along with the facade's public types.
 gpui-base = "0.11.0"
