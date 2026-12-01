@@ -37,12 +37,12 @@ natively on macOS, Linux and Windows, and in the browser through WebAssembly.
 
 ## Installation
 
-Minimum Rust: **1.98**.
+Minimum Rust: **1.100**.
 
 ```toml
 [dependencies]
-gpui-kit = "0.11.0"
-gpui-kit-material = "0.4"
+gpui-kit = "0.12.0"
+gpui-kit-material = "0.5"
 ```
 
 Use the `gpui-kit` version the library depends on, so that Kit, GPUI and the icons
@@ -51,14 +51,15 @@ resolve to one implementation. No `[patch]` is needed.
 To compile only the parts you use, turn off the defaults and name the component groups:
 
 ```toml
-gpui-kit-material = { version = "0.4", default-features = false, features = ["buttons", "selection", "embedded-symbols"] }
+gpui-kit-material = { version = "0.5", default-features = false, features = ["buttons", "selection", "embedded-symbols"] }
 ```
 
 The library draws on upstream GPUI (`gpui-pre`) unless you turn on its `gpui-fast` feature
 or Kit's, so a `[patch]` of `gpui-pre` in your workspace applies to it too. The
 [crate README](crates/material/README.md#features) lists every feature.
 
-**WebAssembly:** published Kit 0.11.0 builds its web platform with threads, which needs
+**WebAssembly:** published Kit 0.12.0 builds its web platform with threads (its default
+`web-threads` feature, which this library's Kit dependency keeps on), which needs
 the nightly toolchain named in Kit's
 [WebAssembly guide](https://github.com/longbridge/gpui-kit/blob/main/website/docs/webassembly.md).
 
