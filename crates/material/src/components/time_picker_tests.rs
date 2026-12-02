@@ -1,5 +1,8 @@
 use super::*;
+#[cfg(feature = "dialogs")]
+use crate::components::MaterialDialog;
 use core::prelude::v1::test;
+use std::time::Duration;
 
 fn t(h: u32, m: u32) -> Time {
     hms(h, m, 0).unwrap()
@@ -443,6 +446,218 @@ fn a_dial_number_hovers_under_the_pointer(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(over_twelve, None, Modifiers::default());
     draw(cx);
     assert!(painted(cx));
+}
+
+/// Which minute rows paint the unselected hover fill right now, by value.
+/// A live hover reports exactly the row under the cursor; a stuck one keeps
+/// reporting the old row (or several at once).
+#[cfg(feature = "dialogs")]
+struct DialogHarness(Entity<TimePickerState>);
+#[cfg(feature = "dialogs")]
+impl Render for DialogHarness {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(px(14.));
+        div().size_full().child(
+            MaterialDialog::new("dialog")
+                .headline("Select time")
+                .modal(true)
+                .content(TimePicker::new("dialog-picker", &self.0)),
+        )
+    }
+}
+
+#[cfg(feature = "dialogs")]
+#[gpui::test]
+fn scroll_hover_hands_off_inside_a_modal(cx: &mut TestAppContext) {
+    init_picker(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        DialogHarness(
+            cx.new(|cx| TimePickerState::new(labels(), t(9, 0), window, cx).scroll_mode()),
+        )
+    });
+    let state = view.read_with(cx, |h, _| h.0.clone());
+    draw(cx);
+    for name in ["1", "2", "3", "2"] {
+        let spot = cx
+            .debug_bounds(Box::leak(format!("scroll-minute-{name}").into_boxed_str()))
+            .expect("row")
+            .center();
+        cx.simulate_mouse_move(spot, None, Modifiers::default());
+        draw(cx);
+        assert_eq!(
+            hovered_minutes(cx),
+            vec![name.parse::<u32>().unwrap()],
+            "hover tracks the cursor in a modal on minute {name}"
+        );
+    }
+    let two = cx.debug_bounds("scroll-minute-2").expect("row").center();
+    cx.simulate_click(two, Modifiers::default());
+    draw(cx);
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(9, 2));
+    let three = cx.debug_bounds("scroll-minute-3").expect("row").center();
+    cx.simulate_mouse_move(three, None, Modifiers::default());
+    draw(cx);
+    assert_eq!(
+        hovered_minutes(cx),
+        vec![3],
+        "hover hands off after modal reselect"
+    );
+}
+
+fn hovered_minutes(cx: &mut VisualTestContext) -> Vec<u32> {
+    let scale = cx.update(|window, _| window.scale_factor());
+    let quads = cx.update(|window, _| {
+        let hover = gpui::Background::from(scroll_row_hover(false));
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| quad.background == hover)
+            .map(|quad| quad.bounds)
+            .collect::<Vec<_>>()
+    });
+    let mut rows = Vec::new();
+    for value in 0..60u32 {
+        let Some(bounds) =
+            cx.debug_bounds(Box::leak(format!("scroll-minute-{value}").into_boxed_str()))
+        else {
+            continue;
+        };
+        let (x, y) = (
+            f32::from(bounds.origin.x) * scale,
+            f32::from(bounds.origin.y) * scale,
+        );
+        if quads
+            .iter()
+            .any(|quad| (quad.origin.x.0 - x).abs() < 1. && (quad.origin.y.0 - y).abs() < 1.)
+        {
+            rows.push(value);
+        }
+    }
+    rows
+}
+
+#[gpui::test]
+fn scroll_rows_hand_off_hover_realtime(cx: &mut TestAppContext) {
+    // Like the gallery: motion on, small clock steps between moves.
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::init(cx);
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        Harness(cx.new(|cx| TimePickerState::new(labels(), t(9, 0), window, cx).scroll_mode()))
+    });
+    let state = view.read_with(cx, |h, _| h.0.clone());
+    draw(cx);
+    let at = |cx: &mut VisualTestContext, name: &str| {
+        cx.debug_bounds(Box::leak(format!("scroll-minute-{name}").into_boxed_str()))
+            .expect("row")
+            .center()
+    };
+    // Hover across rows the way a person does, letting frames elapse.
+    for name in ["1", "2", "3", "2"] {
+        let spot = at(cx, name);
+        cx.simulate_mouse_move(spot, None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_millis(16));
+        draw(cx);
+        assert_eq!(
+            hovered_minutes(cx),
+            vec![name.parse::<u32>().unwrap()],
+            "hover tracks the cursor on minute {name}"
+        );
+    }
+    // Clicking reselects and recenters; walking on must still hand off.
+    let one = at(cx, "1");
+    cx.simulate_click(one, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_millis(16));
+    draw(cx);
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(9, 1));
+    for name in ["2", "3", "2"] {
+        let spot = at(cx, name);
+        cx.simulate_mouse_move(spot, None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_millis(16));
+        draw(cx);
+        assert_eq!(
+            hovered_minutes(cx),
+            vec![name.parse::<u32>().unwrap()],
+            "hover tracks the cursor after reselect on minute {name}"
+        );
+    }
+}
+
+/// Which minute value is painted under the given point right now, if any.
+fn value_under(cx: &mut VisualTestContext, spot: gpui::Point<gpui::Pixels>) -> Option<u32> {
+    let (sx, sy) = (f32::from(spot.x), f32::from(spot.y));
+    (0..60u32).find(|value| {
+        cx.debug_bounds(Box::leak(format!("scroll-minute-{value}").into_boxed_str()))
+            .is_some_and(|bounds| {
+                let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                sx >= ox && sx < ox + w && sy >= oy && sy < oy + h
+            })
+    })
+}
+
+#[gpui::test]
+fn scroll_wheel_keeps_hover_under_the_cursor(cx: &mut TestAppContext) {
+    init_picker(cx);
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        Harness(cx.new(|cx| TimePickerState::new(labels(), t(9, 0), window, cx).scroll_mode()))
+    });
+    draw(cx);
+    let spot = cx.debug_bounds("scroll-minute-1").expect("row").center();
+    cx.simulate_mouse_move(spot, None, Modifiers::default());
+    draw(cx);
+    assert_eq!(hovered_minutes(cx), vec![1]);
+    // Wheel down over the list: the content moves under the stationary
+    // cursor, and the highlight must follow it instead of sticking.
+    for _ in 0..6 {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: spot,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        });
+        draw(cx);
+    }
+    let under = value_under(cx, spot).expect("a row moved under the cursor");
+    assert_ne!(under, 1, "the list actually scrolled");
+    assert_eq!(
+        hovered_minutes(cx),
+        vec![under],
+        "hover follows the cursor while wheeling"
+    );
+}
+
+#[gpui::test]
+fn scroll_rows_hand_off_hover(cx: &mut TestAppContext) {
+    init_picker(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        Harness(cx.new(|cx| TimePickerState::new(labels(), t(9, 0), window, cx).scroll_mode()))
+    });
+    let state = view.read_with(cx, |h, _| h.0.clone());
+    draw(cx);
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(9, 0));
+    assert!(hovered_minutes(cx).is_empty(), "nothing hovered yet");
+    let one = cx.debug_bounds("scroll-minute-1").expect("row").center();
+    cx.simulate_mouse_move(one, None, Modifiers::default());
+    draw(cx);
+    assert_eq!(hovered_minutes(cx), vec![1], "only minute-1 highlights");
+    let two = cx.debug_bounds("scroll-minute-2").expect("row").center();
+    cx.simulate_mouse_move(two, None, Modifiers::default());
+    draw(cx);
+    assert_eq!(hovered_minutes(cx), vec![2], "hover hands off to minute-2");
+    // Clicking reselects and recenters; the next hover must still hand off.
+    cx.simulate_click(two, Modifiers::default());
+    draw(cx);
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(9, 2));
+    let three = cx.debug_bounds("scroll-minute-3").expect("row").center();
+    cx.simulate_mouse_move(three, None, Modifiers::default());
+    draw(cx);
+    assert_eq!(
+        hovered_minutes(cx),
+        vec![3],
+        "hover hands off after reselect"
+    );
 }
 
 #[gpui::test]

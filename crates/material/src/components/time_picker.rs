@@ -1502,6 +1502,21 @@ fn filled_symbol(name: &str) -> Icon {
     )
 }
 
+/// The hover fill of a scrolling-column row, mirroring its render for tests.
+#[cfg(test)]
+pub(crate) fn scroll_row_hover(selected: bool) -> Rgba {
+    let (fill, ink) = if selected {
+        (
+            color(ColorRole::PRIMARY_CONTAINER),
+            color(ColorRole::ON_PRIMARY_CONTAINER),
+        )
+    } else {
+        let ink = color(ColorRole::ON_SURFACE);
+        (Rgba { a: 0., ..ink }, ink)
+    };
+    state::hovered(fill, ink)
+}
+
 /// The hover layer of a dial number: the kit's `Hour`, on-surface unselected and
 /// on-primary-container selected, as its hover and focus variants are.
 fn dial_number_hover(selected: bool) -> Rgba {
