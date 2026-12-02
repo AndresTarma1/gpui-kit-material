@@ -18,14 +18,14 @@ const STOP_SIZE: f32 = 4.;
 /// The wave's peak offset from the centerline. The kit names its wave segment
 /// "Wave height=12": that is the zigzag its path is rounded from, whose rounded
 /// ink is 9.54dp tall on the 4dp indicator and 13.54dp on the 8dp one.
-pub(super) const WAVE_AMPLITUDE: f32 = 2.77;
+pub(crate) const WAVE_AMPLITUDE: f32 = 2.77;
 /// Determinate and indeterminate wavelengths.
-const DETERMINATE_WAVELENGTH: f32 = 40.;
+pub(crate) const DETERMINATE_WAVELENGTH: f32 = 40.;
 const INDETERMINATE_WAVELENGTH: f32 = 20.;
 /// The indeterminate loop.
 pub const LINEAR_INDETERMINATE_MS: f32 = 1750.;
 /// A wave travels one wavelength per second.
-const WAVE_PERIOD: Duration = Duration::from_secs(1);
+pub(crate) const WAVE_PERIOD: Duration = Duration::from_secs(1);
 
 /// The shape of a progress indicator's active part.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -339,10 +339,10 @@ fn bar_canvas(active: Active, paint: BarPaint) -> impl IntoElement {
 
 /// Below this amplitude (dp) a determinate wave is flat to the eye, so its
 /// phase stops repeating and the window can idle.
-pub(super) const WAVE_VISIBLE: f32 = 0.01;
+pub(crate) const WAVE_VISIBLE: f32 = 0.01;
 
 /// Determinate amplitude: flat at or below 10% and at or above 95%.
-pub(super) fn wave_amplitude(amount: f32) -> f32 {
+pub(crate) fn wave_amplitude(amount: f32) -> f32 {
     if amount > 0.1 && amount < 0.95 {
         WAVE_AMPLITUDE
     } else {

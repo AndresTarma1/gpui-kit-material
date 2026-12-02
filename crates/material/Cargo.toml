@@ -54,7 +54,9 @@ loading = ["progress", "shapes"]
 # Badge, Snackbar, MaterialTooltip, MaterialCard, drop targets, status chips and notices.
 feedback = []
 # Checkbox, radio, switch, chips, slider, tiles and choice tiles.
-selection = []
+# Selection needs progress for the slider's opt-in wavy track, which reuses
+# the progress indicators' wave painting.
+selection = ["progress"]
 # TextField, SearchField, SearchView.
 inputs = []
 # MaterialMenu, MenuPopup, MaterialContextMenu, and ExposedDropdown when `inputs` is on too.

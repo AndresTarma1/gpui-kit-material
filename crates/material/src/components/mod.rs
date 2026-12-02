@@ -66,7 +66,7 @@ pub use search::{
     SearchSuggestion, SearchView, SearchViewLayout, SearchViewStyle,
 };
 #[cfg(feature = "selection")]
-pub use slider::{MaterialSlider, SliderAppearance, SliderColor, SliderSize};
+pub use slider::{MaterialSlider, SliderAppearance, SliderColor, SliderShape, SliderSize};
 #[cfg(feature = "feedback")]
 pub use snackbar::{
     SNACKBAR_CLOSE_ICON, SNACKBAR_PRIORITY, Snackbar, SnackbarDuration, SnackbarPosition,

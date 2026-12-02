@@ -38,6 +38,14 @@ pub static PLAYGROUND: Playground = Playground {
             ],
         },
         Scenario {
+            name: "Wavy groove",
+            values: &[
+                ("shape", Set::Option("wavy")),
+                ("label", Set::Text("Groove")),
+                ("value", Set::Number(65.)),
+            ],
+        },
+        Scenario {
             name: "Price budget",
             values: &[
                 ("label", Set::Text("Price budget")),
@@ -91,6 +99,12 @@ pub static PLAYGROUND: Playground = Playground {
                     id: "indicator",
                     label: "Value indicator",
                     default: true,
+                },
+                Control::Segmented {
+                    id: "shape",
+                    label: "Track shape",
+                    options: &["flat", "wavy"],
+                    default: 0,
                 },
             ],
         },
@@ -214,6 +228,11 @@ fn preview(
         })
         .color(COLORS[config.choice("color")])
         .centered(config.option("variant") == "centered")
+        .shape(if config.option("shape") == "wavy" {
+            SliderShape::Wavy
+        } else {
+            SliderShape::Flat
+        })
         .stops(config.bool("ticks"))
         .value_indicator(config.bool("indicator"))
         .disabled(config.bool("disabled"));
@@ -282,6 +301,7 @@ fn code(config: &Config) -> String {
             (config.option("orientation") == "vertical").then(|| "vertical()".into()),
             (color != 0).then(|| format!("color(SliderColor::{})", COLOR_NAMES[color])),
             (config.option("variant") == "centered").then(|| "centered(true)".into()),
+            (config.option("shape") == "wavy").then(|| "wavy()".into()),
             config.bool("ticks").then(|| "stops(true)".into()),
             (!config.bool("indicator")).then(|| "value_indicator(false)".into()),
             config
@@ -328,6 +348,18 @@ mod tests {
         set(&state, cx, "range_end", Value::Number(60.));
         assert_eq!(config(&state, cx).number("range_end"), 60.);
         assert_eq!(config(&state, cx).number("value"), 20.);
+
+        // A wavy track stays interactive: clicking moves the value.
+        scenario(&state, cx, "Wavy groove");
+        settle(cx);
+        let track = rect(cx, "playground-slider");
+        cx.simulate_click(
+            point(track.left() + track.size.width * 0.9, track.center().y),
+            Modifiers::none(),
+        );
+        settle(cx);
+        let value = config(&state, cx).number("value");
+        assert!((value - 90.).abs() < 0.5, "wavy moved to {value}");
     }
 
     #[test]
@@ -343,7 +375,14 @@ mod tests {
             "{code}"
         );
         assert!(!code.contains(".centered("));
+        assert!(!code.contains(".wavy()"), "{code}");
         config.set("variant", Value::Choice(2));
         assert!(super::code(&config).contains(".default_value((40.0, 80.0))"));
+        config.set("shape", Value::Choice(1));
+        assert!(
+            super::code(&config).contains(".wavy()"),
+            "{}",
+            super::code(&config)
+        );
     }
 }

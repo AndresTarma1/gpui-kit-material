@@ -8,10 +8,13 @@
 //! <https://md3.io/components/slider/> for the classic slider.
 use super::InteractionPreview;
 use super::interaction::ButtonFocusRing;
+use super::progress::{
+    DETERMINATE_WAVELENGTH, WAVE_PERIOD, WAVE_VISIBLE, dot, stroke_polyline, wave_amplitude,
+};
 use crate::{
     color::ColorRole,
     icons::Icon,
-    motion::{self, MotionToken},
+    motion::{self, MotionToken, RepeatAnimationPlayback, RepeatWhenVisibleExt as _},
     theme::color,
     tokens::{
         state,
@@ -89,6 +92,22 @@ pub enum SliderAppearance {
     Classic,
     #[default]
     Expressive,
+}
+
+/// The shape of a slider's active track.
+///
+/// `Flat` is the M3 default: a full-round bar. `Wavy` paints the travelling
+/// Expressive wave from the progress indicators (2.77dp amplitude, 40dp
+/// wavelength, one wavelength per second, flat at the range's ends) on the
+/// active track instead. No reference specifies a wavy slider track, so it
+/// stays opt-in through [`MaterialSlider::wavy`] and out of the Figma-kit
+/// boards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SliderShape {
+    #[default]
+    Flat,
+    /// A travelling wave on the active track.
+    Wavy,
 }
 
 /// The slider's accent (md3.io's Color option). Primary is the M3 default:
@@ -195,6 +214,7 @@ pub struct MaterialSlider {
     label: SharedString,
     appearance: SliderAppearance,
     size: SliderSize,
+    shape: SliderShape,
     axis: Axis,
     centered: bool,
     stops: bool,
@@ -204,6 +224,7 @@ pub struct MaterialSlider {
     format: Option<ValueFormat>,
     disabled: bool,
     preview: Option<InteractionPreview>,
+    playback: Option<RepeatAnimationPlayback>,
 }
 
 impl MaterialSlider {
@@ -214,6 +235,7 @@ impl MaterialSlider {
             label: label.into(),
             appearance: SliderAppearance::default(),
             size: SliderSize::default(),
+            shape: SliderShape::default(),
             axis: Axis::Horizontal,
             centered: false,
             stops: false,
@@ -223,6 +245,7 @@ impl MaterialSlider {
             format: None,
             disabled: false,
             preview: None,
+            playback: None,
         }
     }
 
@@ -233,6 +256,21 @@ impl MaterialSlider {
     }
     pub fn appearance(mut self, appearance: SliderAppearance) -> Self {
         self.appearance = appearance;
+        self
+    }
+    /// The active track's shape (default flat). See [`SliderShape`].
+    pub fn shape(mut self, shape: SliderShape) -> Self {
+        self.shape = shape;
+        self
+    }
+    /// A travelling Expressive wave on the active track. See [`SliderShape`].
+    pub fn wavy(self) -> Self {
+        self.shape(SliderShape::Wavy)
+    }
+    /// A caller-owned clock that survives virtual unmounting, so a scrolled
+    /// list's slider resumes its wave phase instead of restarting it.
+    pub fn playback(mut self, playback: RepeatAnimationPlayback) -> Self {
+        self.playback = Some(playback);
         self
     }
     pub fn size(mut self, size: SliderSize) -> Self {
@@ -351,6 +389,20 @@ fn handle_center(length: f32, handle: f32, fraction: f32) -> f32 {
     handle / 2. + fraction.clamp(0., 1.) * (length - handle).max(0.)
 }
 
+/// The active span as a fraction of the range, from the handles' fractions:
+/// the whole range for a standard slider at its end, the middle-to-value
+/// span for a centered one, the thumb-to-thumb span for a range.
+fn active_span_fraction(is_range: bool, centered: bool, handles: &[f32]) -> f32 {
+    let at = |i: usize| handles.get(i).copied().unwrap_or(0.);
+    if is_range {
+        (at(1) - at(0)).clamp(0., 1.)
+    } else if centered {
+        (at(0) - 0.5).abs()
+    } else {
+        at(0).clamp(0., 1.)
+    }
+}
+
 /// Split the track around the handles. `handles` are fractions (one, or a
 /// range's two); `centered` grows the active track from the middle.
 fn track_segments(length: f32, handle: f32, handles: &[f32], centered: bool) -> Vec<Segment> {
@@ -452,8 +504,63 @@ struct TrackPaint {
     centered: bool,
     steps: Option<usize>,
     paint: SliderPaint,
+    /// The travelling wave on the active track, in design px: its height
+    /// above the centerline, wavelength and 0..=1 phase. Zero disables it.
+    amplitude: f32,
+    wavelength: f32,
+    phase: f32,
     /// Pixels per design px.
     scale: f32,
+}
+
+/// The travelling wave over one active span `[start, end]` (design px along
+/// the rail), with round caps. Mirrors the progress indicator's wave: the
+/// span's full amplitude and wavelength, so the two agree where both appear.
+fn paint_wave(
+    bounds: Bounds<Pixels>,
+    start: f32,
+    end: f32,
+    track: &TrackPaint,
+    window: &mut Window,
+) {
+    let s = track.scale;
+    let t = track.metrics.track;
+    let horizontal = track.axis == Axis::Horizontal;
+    let cy = f32::from(bounds.center().y);
+    let cx = f32::from(bounds.center().x);
+    let ox = f32::from(bounds.origin.x);
+    let bottom = f32::from(bounds.bottom());
+    // Round caps eat the ends, as on the progress indicator.
+    let from = start + t / 2.;
+    let to = end - t / 2.;
+    let ink = track.paint.active;
+    if to <= from {
+        // Too short for a wave: a dot, as the progress indicator does.
+        let mid = (start + end) / 2.;
+        let at = if horizontal {
+            point(px(ox + mid * s), px(cy))
+        } else {
+            point(px(cx), px(bottom - mid * s))
+        };
+        dot(window, at, t * s, ink);
+        return;
+    }
+    let k = std::f32::consts::TAU / track.wavelength;
+    let steps = ((to - from) / 2.).ceil().max(1.) as usize;
+    let points: Vec<Point<Pixels>> = (0..=steps)
+        .map(|i| {
+            let x = from + (to - from) * i as f32 / steps as f32;
+            let w = track.amplitude * (k * x - std::f32::consts::TAU * track.phase).sin();
+            if horizontal {
+                point(px(ox + x * s), px(cy + w * s))
+            } else {
+                point(px(cx + w * s), px(bottom - x * s))
+            }
+        })
+        .collect();
+    stroke_polyline(window, &points, t * s, ink);
+    dot(window, points[0], t * s, ink);
+    dot(window, points[steps], t * s, ink);
 }
 
 fn paint_track(bounds: Bounds<Pixels>, track: &TrackPaint, window: &mut Window) {
@@ -488,6 +595,10 @@ fn paint_track(bounds: Bounds<Pixels>, track: &TrackPaint, window: &mut Window) 
         }
     };
     for segment in &segments {
+        if segment.active && track.amplitude > WAVE_VISIBLE {
+            paint_wave(bounds, segment.start, segment.end, track, window);
+            continue;
+        }
         let half = (segment.end - segment.start).min(thickness) / 2.;
         let corner = |outer: bool| {
             px(if outer {
@@ -906,6 +1017,20 @@ impl RenderOnce for MaterialSlider {
                 thumbs,
             )
         } else {
+            // The active span as a fraction of the range, to flatten the
+            // wave at the rail's ends the way progress does at 0 and 1.
+            let active_fraction = active_span_fraction(is_range, self.centered, &handles);
+            let wavy = matches!(self.shape, SliderShape::Wavy) && !classic;
+            let mut amplitude = 0.;
+            if wavy {
+                amplitude = motion::value(
+                    (id.clone(), "wave-amplitude"),
+                    wave_amplitude(active_fraction),
+                    window,
+                    cx,
+                )
+                .max(0.);
+            }
             let scale = f32::from(rem(1.).to_pixels(window.rem_size()));
             let track = TrackPaint {
                 axis: self.axis,
@@ -915,6 +1040,9 @@ impl RenderOnce for MaterialSlider {
                 centered: self.centered,
                 steps,
                 paint,
+                amplitude,
+                wavelength: DETERMINATE_WAVELENGTH,
+                phase: 0.,
                 scale,
             };
             // The icon sits inside the active track's leading end, or past the
@@ -942,19 +1070,38 @@ impl RenderOnce for MaterialSlider {
                     .left_0()
                     .right_0()
             };
+            let playback = self.playback.clone();
+            let track_canvas = move |phase: f32| {
+                let mut track = track.clone();
+                track.phase = phase;
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| paint_track(bounds, &track, window),
+                )
+                .absolute()
+                .size_full()
+            };
+            // A visible wave repaints every wavelength; specimens and flat
+            // ends stay on one static frame, as do reduced-motion runs.
+            let track_view = if wavy && amplitude > WAVE_VISIBLE && self.preview.is_none() {
+                div()
+                    .size_full()
+                    .repeat_when_visible(
+                        (id.clone(), "slider-wave"),
+                        WAVE_PERIOD,
+                        move |slot, t| slot.child(track_canvas(t)),
+                    )
+                    .playback(playback)
+                    .into_any_element()
+            } else {
+                track_canvas(0.).into_any_element()
+            };
             SliderTrack::new(&self.state)
                 .axis(self.axis)
                 .disabled(!live)
                 .relative()
                 .size_full()
-                .child(
-                    canvas(
-                        |_, _, _| {},
-                        move |bounds, _, window, _| paint_track(bounds, &track, window),
-                    )
-                    .absolute()
-                    .size_full(),
-                )
+                .child(track_view)
                 .when_some(icon, |view, (icon, inset, p)| {
                     let size = metrics.icon;
                     let cross = (metrics.handle - size) / 2.;
@@ -1247,6 +1394,33 @@ mod tests {
             track_segments(204., 4., &[1.], false)
                 .iter()
                 .all(|s| s.active)
+        );
+    }
+
+    #[test]
+    fn active_fractions_follow_the_variant() {
+        // Standard: the fraction to the value.
+        assert_eq!(active_span_fraction(false, false, &[0.0]), 0.);
+        assert_eq!(active_span_fraction(false, false, &[0.65]), 0.65);
+        assert_eq!(active_span_fraction(false, false, &[1.5]), 1.);
+        // Centered: the fraction from the middle.
+        assert_eq!(active_span_fraction(false, true, &[0.5]), 0.);
+        assert_eq!(active_span_fraction(false, true, &[1.0]), 0.5);
+        assert_eq!(active_span_fraction(false, true, &[0.0]), 0.5);
+        // Ranges: the thumb-to-thumb fraction.
+        assert_eq!(active_span_fraction(true, false, &[0.25, 0.75]), 0.5);
+        assert_eq!(active_span_fraction(true, false, &[]), 0.);
+    }
+
+    #[test]
+    fn the_wave_flattens_at_the_rails_ends() {
+        assert_eq!(wave_amplitude(0.1), 0.);
+        assert!(wave_amplitude(0.5) > 0.);
+        assert_eq!(wave_amplitude(0.95), 0.);
+        // A standard slider at 5% flattens its wave like progress at 0.05.
+        assert_eq!(
+            wave_amplitude(active_span_fraction(false, false, &[0.05])),
+            0.
         );
     }
 

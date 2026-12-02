@@ -4,7 +4,7 @@ use gpui::*;
 
 /// A full-round horizontal bar from `x0` to `x1`, `thickness` tall,
 /// centered on `cy`.
-pub(super) fn rounded_bar(
+pub(crate) fn rounded_bar(
     window: &mut Window,
     x0: f32,
     x1: f32,
@@ -25,7 +25,7 @@ pub(super) fn rounded_bar(
 }
 
 /// A filled circle `diameter` across.
-pub(super) fn dot(window: &mut Window, center: Point<Pixels>, diameter: f32, ink: Rgba) {
+pub(crate) fn dot(window: &mut Window, center: Point<Pixels>, diameter: f32, ink: Rgba) {
     if diameter <= 0. {
         return;
     }
@@ -35,7 +35,7 @@ pub(super) fn dot(window: &mut Window, center: Point<Pixels>, diameter: f32, ink
 
 /// Stroke an open polyline `width` wide (butt ends; callers add round caps
 /// with [`dot`]).
-pub(super) fn stroke_polyline(
+pub(crate) fn stroke_polyline(
     window: &mut Window,
     points: &[Point<Pixels>],
     width: f32,
