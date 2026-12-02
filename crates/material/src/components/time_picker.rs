@@ -1,5 +1,6 @@
 //! M3 time pickers: the dial picker (vertical and horizontal, 12- and
-//! 24-hour) and the keyboard input picker.
+//! 24-hour), the scrolling column picker (Expressive scroll, Nov 2026) and
+//! the keyboard input picker.
 //!
 //! Reference: <https://m3.material.io/components/time-pickers/specs> and the
 //! Material 3 Design Kit "Date & time pickers" page (inspected tokens: a
@@ -119,6 +120,7 @@ type TimeConfirm = Rc<dyn Fn(Time, &mut Window, &mut App)>;
 ///     cancel: s("Cancel"),
 ///     switch_to_input: s("Switch to text input"),
 ///     switch_to_dial: s("Switch to clock"),
+///     switch_to_scroll: s("Switch to scroll columns"),
 ///     number: Rc::new(|n| n.to_string().into()),
 ///     two_digits: Rc::new(|n| format!("{n:02}").into()),
 ///     separator: s(":"),
@@ -140,6 +142,7 @@ pub struct TimePickerLabels {
     /// Accessible names of the mode switch.
     pub switch_to_input: SharedString,
     pub switch_to_dial: SharedString,
+    pub switch_to_scroll: SharedString,
     /// A dial number ("7", "13").
     pub number: Format,
     /// A two-digit field value ("07", "05").
@@ -165,11 +168,12 @@ pub enum TimeOrientation {
     Horizontal,
 }
 
-/// Dial or keyboard input.
+/// Dial, scrolling columns or keyboard input.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TimeInputMode {
     #[default]
     Dial,
+    Scroll,
     Input,
 }
 
@@ -205,6 +209,7 @@ pub enum TimeUnit {
 /// #         cancel: s("Cancel"),
 /// #         switch_to_input: s("Switch to text input"),
 /// #         switch_to_dial: s("Switch to clock"),
+/// #         switch_to_scroll: s("Switch to scroll columns"),
 /// #         number: Rc::new(|n| n.to_string().into()),
 /// #         two_digits: Rc::new(|n| format!("{n:02}").into()),
 /// #         separator: s(":"),
@@ -243,6 +248,10 @@ pub struct TimePickerState {
     /// Earliest and latest selectable times.
     limits: Option<(Time, Time)>,
     dial_focus: FocusHandle,
+    scroll_focus: FocusHandle,
+    hour_scroll: UniformListScrollHandle,
+    minute_scroll: UniformListScrollHandle,
+    second_scroll: UniformListScrollHandle,
     field: Entity<TimeFieldState>,
     _subscription: Subscription,
 }
@@ -290,10 +299,15 @@ impl TimePickerState {
             second_label: None,
             limits: None,
             dial_focus: cx.focus_handle().tab_stop(true),
+            scroll_focus: cx.focus_handle().tab_stop(true),
+            hour_scroll: UniformListScrollHandle::new(),
+            minute_scroll: UniformListScrollHandle::new(),
+            second_scroll: UniformListScrollHandle::new(),
             field,
             _subscription: subscription,
         };
         state.hand = hand_turns(time, state.unit, None);
+        state.reveal_scroll();
         state
     }
     /// Use the 24-hour clock.
@@ -308,6 +322,16 @@ impl TimePickerState {
     }
     pub fn input_mode(mut self) -> Self {
         self.mode = TimeInputMode::Input;
+        self
+    }
+    /// Start in the Expressive scrolling columns instead of the dial.
+    ///
+    /// Reference: Compose Material 3 `TimeScroll` (`TimePickerDisplayMode::Scroll`,
+    /// added in 1.5.0): two `ScrollField`s, one for hours and one for minutes,
+    /// with seconds as a third column when [`TimePickerState::seconds`] is on.
+    pub fn scroll_mode(mut self) -> Self {
+        self.mode = TimeInputMode::Scroll;
+        self.reveal_scroll();
         self
     }
     /// Show seconds: a third selector (named `label`), a seconds dial unit
@@ -356,6 +380,48 @@ impl TimePickerState {
         self.unit = unit;
         self.hand = hand_turns(self.time, unit, None);
         self
+    }
+
+    /// Hours offered by the scrolling columns: 1..=12, or 0..=23.
+    pub fn scroll_hours(&self) -> Vec<u32> {
+        match self.format {
+            TimeFormat::TwelveHour => (1..=12).collect(),
+            TimeFormat::TwentyFourHour => (0..24).collect(),
+        }
+    }
+
+    /// Minutes offered by the scrolling columns, snapped to `minute_step`.
+    ///
+    /// Marks count from 0 like the dial: a step of 7 ends at :56, then :00.
+    pub fn scroll_minutes(&self) -> Vec<u32> {
+        let step = self.minute_step.max(1);
+        (0..minute_marks(step as i32))
+            .map(|i| (i as u32 * step) % 60)
+            .collect()
+    }
+
+    /// Seconds offered by the scrolling columns (every second).
+    pub fn scroll_seconds(&self) -> Vec<u32> {
+        (0..60).collect()
+    }
+
+    /// `value` moved inside `limits` for this column, or `None` to keep the
+    /// column's click inert (mirrors the dial fading out-of-range numbers).
+    fn scroll_time(&self, unit: TimeUnit, value: u32) -> Option<Time> {
+        let time = match (unit, self.format) {
+            (TimeUnit::Hour, TimeFormat::TwelveHour) => {
+                let pm = self.time.hour_u32() >= 12;
+                let hour = (value % 12) + if pm { 12 } else { 0 };
+                self.time.with_hour(hour).unwrap_or(self.time)
+            }
+            (TimeUnit::Hour, TimeFormat::TwentyFourHour) => {
+                self.time.with_hour(value).unwrap_or(self.time)
+            }
+            (TimeUnit::Minute, _) => self.time.with_minute(value).unwrap_or(self.time),
+            (TimeUnit::Second, _) => self.time.with_second(value).unwrap_or(self.time),
+        };
+        let clamped = self.clamp(time);
+        (clamped == time).then_some(time)
     }
 
     pub fn labels(&self) -> &TimePickerLabels {
@@ -407,6 +473,7 @@ impl TimePickerState {
         };
         self.field
             .update(cx, |field, cx| field.set_hour_cycle(cycle, window, cx));
+        self.reveal_scroll();
         cx.notify();
     }
 
@@ -419,6 +486,7 @@ impl TimePickerState {
         self.apply(time);
         self.field
             .update(cx, |field, cx| field.set_time(time, window, cx));
+        self.reveal_scroll();
         cx.emit(TimePickerEvent::Change(time));
         cx.notify();
     }
@@ -439,19 +507,107 @@ impl TimePickerState {
         self.set_time(time, window, cx);
     }
 
-    pub fn toggle_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.mode = match self.mode {
-            TimeInputMode::Dial => {
+    /// Switch to `mode`, moving focus where that mode edits.
+    pub fn set_mode(&mut self, mode: TimeInputMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        match mode {
+            TimeInputMode::Input => {
                 let field = self.field.clone();
                 window.defer(cx, move |window, cx| {
                     let handle = field.read(cx).focus_handle(cx);
                     handle.focus(window, cx);
                 });
-                TimeInputMode::Input
             }
+            TimeInputMode::Scroll => {
+                self.reveal_scroll();
+                let focus = self.scroll_focus.clone();
+                window.defer(cx, move |window, cx| {
+                    focus.focus(window, cx);
+                });
+            }
+            TimeInputMode::Dial => {}
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = match self.mode {
+            TimeInputMode::Dial => TimeInputMode::Scroll,
+            TimeInputMode::Scroll => TimeInputMode::Input,
             TimeInputMode::Input => TimeInputMode::Dial,
         };
-        cx.notify();
+        self.set_mode(next, window, cx);
+    }
+
+    /// The scroll columns' tab stop: up/down steps the current unit,
+    /// left/right moves between hour, minute and seconds.
+    pub fn scroll_focus(&self) -> &FocusHandle {
+        &self.scroll_focus
+    }
+
+    /// Choose an hour from the scrolling columns (12-hour values are 1..=12).
+    pub fn set_hour(&mut self, hour: u32, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(time) = self.scroll_time(TimeUnit::Hour, hour) {
+            self.set_unit(TimeUnit::Hour, cx);
+            self.set_time(time, window, cx);
+        }
+    }
+
+    /// Choose a minute from the scrolling columns.
+    pub fn set_minute(&mut self, minute: u32, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(time) = self.scroll_time(TimeUnit::Minute, minute) {
+            self.set_unit(TimeUnit::Minute, cx);
+            self.set_time(time, window, cx);
+        }
+    }
+
+    /// Choose a second from the scrolling columns.
+    pub fn set_second(&mut self, second: u32, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(time) = self.scroll_time(TimeUnit::Second, second) {
+            self.set_unit(TimeUnit::Second, cx);
+            self.set_time(time, window, cx);
+        }
+    }
+
+    /// Center the scrolling columns on the current time.
+    ///
+    /// Called from the state mutators (never from `render`), mirroring
+    /// `DatePickerState::reveal_cursor`; reduced motion still jumps at once
+    /// because `scroll_to_item` positions without animating the gesture.
+    fn reveal_scroll(&self) {
+        let hour_index = self
+            .scroll_hours()
+            .iter()
+            .position(|&h| {
+                let display = match self.format {
+                    TimeFormat::TwelveHour => (self.time.hour_u32() + 11) % 12 + 1,
+                    TimeFormat::TwentyFourHour => self.time.hour_u32(),
+                };
+                h == display
+            })
+            .unwrap_or(0);
+        self.hour_scroll
+            .scroll_to_item(hour_index, ScrollStrategy::Center);
+        let minute_target = if self.minute_step > 1 {
+            snap_minute(self.time.minute_u32(), self.minute_step)
+        } else {
+            self.time.minute_u32()
+        };
+        let minute_index = self
+            .scroll_minutes()
+            .iter()
+            .position(|&m| m == minute_target)
+            .unwrap_or(0);
+        self.minute_scroll
+            .scroll_to_item(minute_index, ScrollStrategy::Center);
+        if self.shows_seconds() {
+            let second_index = (self.time.second_u32() as usize).min(59);
+            self.second_scroll
+                .scroll_to_item(second_index, ScrollStrategy::Center);
+        }
     }
 
     /// Step the dial's value by `delta`, wrapping within the hour or day.
@@ -489,6 +645,12 @@ pub const DIAL_SIZE: f32 = 256.;
 const OUTER_RADIUS: f32 = 104.;
 const INNER_RADIUS: f32 = 76.;
 const NUMBER_CELL: f32 = 48.;
+/// Height of one scrolling-column row, in dp.
+const SCROLL_ROW: f32 = 48.;
+/// Height of the scrolling-column viewport, in dp (four rows).
+const SCROLL_VIEW: f32 = 192.;
+/// Width of one scrolling column, in dp.
+const SCROLL_COLUMN: f32 = 72.;
 
 /// The angle in turns (clockwise from 12 o'clock) of `time`'s `unit`.
 fn angle_of(time: Time, unit: TimeUnit) -> f32 {
@@ -1446,10 +1608,9 @@ impl RenderOnce for TimePicker {
         } else {
             ClockDial::new(named(&id, "dial"), &self.state, cx)
         };
-        let title = if mode == TimeInputMode::Dial {
-            labels.select_title.clone()
-        } else {
-            labels.enter_title.clone()
+        let title = match mode {
+            TimeInputMode::Input => labels.enter_title.clone(),
+            TimeInputMode::Dial | TimeInputMode::Scroll => labels.select_title.clone(),
         };
         let header = div()
             .h(rem(40.))
@@ -1459,8 +1620,10 @@ impl RenderOnce for TimePicker {
             .map(|d| type_style(d, TypeRole::LabelMedium))
             .child(title.clone());
         // Dial picker / Actions: the filled keyboard.
+        // Dial -> scroll (Expressive), scroll -> input, input -> dial.
         let (mode_icon, mode_label) = match mode {
-            TimeInputMode::Dial => (filled_symbol("keyboard"), labels.switch_to_input.clone()),
+            TimeInputMode::Dial => (filled_symbol("swap_vert"), labels.switch_to_scroll.clone()),
+            TimeInputMode::Scroll => (filled_symbol("keyboard"), labels.switch_to_input.clone()),
             TimeInputMode::Input => (symbol("schedule"), labels.switch_to_dial.clone()),
         };
         let toggle = update(TimePickerState::toggle_mode);
@@ -1655,6 +1818,240 @@ impl RenderOnce for TimePicker {
                     .gap(rem(20.))
                     .child(header)
                     .child(div().px(rem(24.)).child(input))
+                    .child(actions)
+            }
+            TimeInputMode::Scroll => {
+                let scroll_state = self.state.clone();
+                let scroll_id = id.clone();
+                let hours = s.scroll_hours();
+                let minutes = s.scroll_minutes();
+                let has_seconds = seconds;
+                let hour_handle = s.hour_scroll.clone();
+                let minute_handle = s.minute_scroll.clone();
+                let second_handle = s.second_scroll.clone();
+                let scroll_focus_handle = s.scroll_focus.clone();
+                let limits = s.limits;
+                let current = time;
+                let two_digits = labels.two_digits.clone();
+                let column_labels = labels.clone();
+                let column_second = second_label.clone();
+                let column = move |name: &'static str,
+                                   which: TimeUnit,
+                                   values: Vec<u32>,
+                                   selected_value: u32,
+                                   display: Rc<dyn Fn(u32) -> SharedString>,
+                                   handle: UniformListScrollHandle| {
+                    let state = scroll_state.clone();
+                    let column_id = named(&scroll_id, name);
+                    let list_id = named(&column_id, "list");
+                    let selected = selected_value;
+                    let current_time = current;
+                    let column_limits = limits;
+                    let list = uniform_list(list_id.clone(), values.len(), move |range, _, _| {
+                        range
+                            .map(|ix| {
+                                let value = values[ix];
+                                let active = value == selected;
+                                let check = match (which, twelve) {
+                                    (TimeUnit::Hour, true) => {
+                                        (value % 12)
+                                            + if current_time.hour_u32() >= 12 { 12 } else { 0 }
+                                    }
+                                    _ => value,
+                                };
+                                let enabled =
+                                    within_limits(current_time, which, check, column_limits)
+                                        || active;
+                                let fill = if active {
+                                    color(ColorRole::PRIMARY_CONTAINER)
+                                } else {
+                                    Rgba {
+                                        a: 0.,
+                                        ..color(ColorRole::ON_SURFACE)
+                                    }
+                                };
+                                let ink = if active {
+                                    color(ColorRole::ON_PRIMARY_CONTAINER)
+                                } else {
+                                    color(ColorRole::ON_SURFACE)
+                                };
+                                let hover = state::hovered(fill, ink);
+                                let press = state::pressed(fill, ink);
+                                let row_state = state.clone();
+                                let row = div()
+                                    .id(ix)
+                                    .h(rem(SCROLL_ROW))
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(rem(8.))
+                                    .bg(fill)
+                                    .text_color(ink)
+                                    .map(|r| type_style(r, TypeRole::DisplayMedium))
+                                    .when(cfg!(test), |row| {
+                                        row.debug_selector(move || format!("{name}-{value}"))
+                                    })
+                                    .when(!enabled, |row| row.opacity(state::DISABLED_CONTENT))
+                                    .when(!specimen && enabled, |row| {
+                                        row.cursor_pointer()
+                                            .hover(move |r| r.bg(hover))
+                                            .active(move |r| r.bg(press))
+                                    })
+                                    .child(display(value))
+                                    .role(Role::ListBoxOption)
+                                    .aria_selected(active)
+                                    .aria_label(display(value));
+                                let row =
+                                    Ripple::new((column_id.clone(), format!("ripple-{ix}")), row)
+                                        .ink(ink)
+                                        .disabled(specimen || !enabled)
+                                        .specimen(specimen);
+                                let ring = ButtonFocusRing::resolved(row, false, rem(0.)).inward();
+                                if specimen || !enabled {
+                                    ring.into_any_element()
+                                } else {
+                                    div()
+                                        .id((column_id.clone(), format!("row-{ix}")))
+                                        .child(ring)
+                                        .on_click(move |_, window, cx| {
+                                            row_state.update(cx, |s, cx| match which {
+                                                TimeUnit::Hour => s.set_hour(value, window, cx),
+                                                TimeUnit::Minute => s.set_minute(value, window, cx),
+                                                TimeUnit::Second => s.set_second(value, window, cx),
+                                            })
+                                        })
+                                        .into_any_element()
+                                }
+                            })
+                            .collect()
+                    })
+                    .track_scroll(&handle)
+                    .w(rem(SCROLL_COLUMN))
+                    .h(rem(SCROLL_VIEW));
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(rem(8.))
+                        .child(
+                            div()
+                                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
+                                .map(|d| type_style(d, TypeRole::LabelMedium))
+                                .child(match which {
+                                    TimeUnit::Hour => column_labels.hour.clone(),
+                                    TimeUnit::Minute => column_labels.minute.clone(),
+                                    TimeUnit::Second => column_second
+                                        .clone()
+                                        .unwrap_or_else(|| column_labels.minute.clone()),
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id(named(&scroll_id, name))
+                                .role(Role::ListBox)
+                                .aria_label(match which {
+                                    TimeUnit::Hour => column_labels.hour.clone(),
+                                    TimeUnit::Minute => column_labels.minute.clone(),
+                                    TimeUnit::Second => column_second
+                                        .clone()
+                                        .unwrap_or_else(|| column_labels.minute.clone()),
+                                })
+                                .child(list),
+                        )
+                };
+                let hour_values = hours;
+                let minute_values = minutes;
+                let second_values: Vec<u32> = (0..60).collect();
+                let hour_display: Rc<dyn Fn(u32) -> SharedString> = {
+                    let two_digits = two_digits.clone();
+                    Rc::new(move |h| two_digits(h))
+                };
+                let minute_display: Rc<dyn Fn(u32) -> SharedString> = {
+                    let two_digits = two_digits.clone();
+                    Rc::new(move |m| two_digits(m))
+                };
+                let scroll_state_keys = self.state.clone();
+                let columns = div()
+                    .flex()
+                    .items_start()
+                    .justify_center()
+                    .gap(rem(8.))
+                    .child(column(
+                        "scroll-hour",
+                        TimeUnit::Hour,
+                        hour_values,
+                        display_hour,
+                        hour_display,
+                        hour_handle,
+                    ))
+                    .child(separator(SCROLL_VIEW))
+                    .child(column(
+                        "scroll-minute",
+                        TimeUnit::Minute,
+                        minute_values,
+                        time.minute_u32(),
+                        minute_display,
+                        minute_handle,
+                    ))
+                    .when(has_seconds, |row| {
+                        let second_display: Rc<dyn Fn(u32) -> SharedString> =
+                            Rc::new(move |v| two_digits(v));
+                        row.child(separator(SCROLL_VIEW)).child(column(
+                            "scroll-second",
+                            TimeUnit::Second,
+                            second_values,
+                            time.second_u32(),
+                            second_display,
+                            second_handle,
+                        ))
+                    });
+                let body = div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(rem(12.))
+                    .px(rem(24.))
+                    .child(columns)
+                    .when(twelve, |r| r.child(period(80., false)));
+                let key_state = scroll_state_keys.clone();
+                let keyed = div()
+                    .track_focus(&scroll_focus_handle)
+                    .on_key_down(move |e, window, cx| {
+                        let key = e.keystroke.key.as_str();
+                        match key {
+                            "up" => {
+                                cx.stop_propagation();
+                                key_state.update(cx, |s, cx| s.step(1, window, cx));
+                            }
+                            "down" => {
+                                cx.stop_propagation();
+                                key_state.update(cx, |s, cx| s.step(-1, window, cx));
+                            }
+                            "left" | "right" => {
+                                cx.stop_propagation();
+                                let delta = if key == "right" { 1 } else { -1 };
+                                key_state.update(cx, |s, cx| {
+                                    let order = if s.shows_seconds() {
+                                        vec![TimeUnit::Hour, TimeUnit::Minute, TimeUnit::Second]
+                                    } else {
+                                        vec![TimeUnit::Hour, TimeUnit::Minute]
+                                    };
+                                    let at = order.iter().position(|&u| u == s.unit).unwrap_or(0);
+                                    let next = order[(at as i32 + delta)
+                                        .rem_euclid(order.len() as i32)
+                                        as usize];
+                                    s.set_unit(next, cx);
+                                });
+                            }
+                            _ => {}
+                        }
+                    })
+                    .child(body);
+                surface
+                    .gap(rem(20.))
+                    .child(header)
+                    .child(keyed)
                     .child(actions)
             }
             TimeInputMode::Dial if horizontal => surface

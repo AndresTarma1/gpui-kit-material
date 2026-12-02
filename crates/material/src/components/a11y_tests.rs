@@ -126,6 +126,7 @@ fn time_labels() -> TimePickerLabels {
         cancel: s("Cancel"),
         switch_to_input: s("Keyboard"),
         switch_to_dial: s("Dial"),
+        switch_to_scroll: s("Scroll"),
         number: std::rc::Rc::new(|n| n.to_string().into()),
         two_digits: std::rc::Rc::new(|n| format!("{n:02}").into()),
         separator: s(":"),

@@ -131,6 +131,7 @@ fn time_labels() -> TimePickerLabels {
         cancel: s("Cancel"),
         switch_to_input: s("Switch to text input"),
         switch_to_dial: s("Switch to clock"),
+        switch_to_scroll: s("Switch to scroll columns"),
         number: Rc::new(|n| n.to_string().into()),
         two_digits: Rc::new(|n| format!("{n:02}").into()),
         separator: s(":"),
@@ -245,11 +246,9 @@ impl GalleryPage for Page {
         let now = Time::new(9, 41, 0, 0).expect("valid time");
         let live_time = cx.new(|cx| TimePickerState::new(time_labels(), now, window, cx));
         let live_inline_time = cx.new(|cx| {
-            TimePickerState::new(time_labels(), now, window, cx).format(
-                TimeFormat::TwentyFourHour,
-                window,
-                cx,
-            )
+            TimePickerState::new(time_labels(), now, window, cx)
+                .format(TimeFormat::TwentyFourHour, window, cx)
+                .scroll_mode()
         });
         for state in [&live_date, &live_range, &live_docked] {
             cx.observe(state, |_, _, cx| cx.notify()).detach();

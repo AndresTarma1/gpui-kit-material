@@ -1,4 +1,4 @@
-//! Time picker playground: md3.io's Time picker configuration (dial or
+//! Time picker playground: md3.io's Time picker configuration (dial, scroll or
 //! input, 12- or 24-hour clock, orientation, presets, title, time, seconds,
 //! minute step, earliest and latest times) on the real `TimePicker`.
 //!
@@ -36,6 +36,16 @@ pub static PLAYGROUND: Playground = Playground {
             ],
         },
         Scenario {
+            name: "Scrolled time",
+            values: &[
+                ("preset", Set::Option("Scrolled time")),
+                ("mode", Set::Option("scroll")),
+                ("title", Set::Text("Select time")),
+                ("time", Set::Text("10:30")),
+                ("step", Set::Option("5")),
+            ],
+        },
+        Scenario {
             name: "Typed time",
             values: &[
                 ("preset", Set::Option("Typed time")),
@@ -53,7 +63,7 @@ pub static PLAYGROUND: Playground = Playground {
                 Control::Segmented {
                     id: "mode",
                     label: "Input mode",
-                    options: &["dial", "input"],
+                    options: &["dial", "scroll", "input"],
                     default: 0,
                 },
                 Control::Segmented {
@@ -76,7 +86,13 @@ pub static PLAYGROUND: Playground = Playground {
                 Control::Select {
                     id: "preset",
                     label: "Time picker",
-                    options: &["Default", "Event time", "Evening event", "Typed time"],
+                    options: &[
+                        "Default",
+                        "Event time",
+                        "Evening event",
+                        "Scrolled time",
+                        "Typed time",
+                    ],
                     default: 0,
                 },
                 Control::Text {
@@ -155,6 +171,7 @@ fn labels(title: SharedString) -> TimePickerLabels {
         cancel: s("Cancel"),
         switch_to_input: s("Switch to text input"),
         switch_to_dial: s("Switch to clock"),
+        switch_to_scroll: s("Switch to scroll columns"),
         number: Rc::new(|n| n.to_string().into()),
         two_digits: Rc::new(|n| format!("{n:02}").into()),
         separator: s(":"),
@@ -167,6 +184,7 @@ struct Build {
     title: SharedString,
     twenty_four: bool,
     input: bool,
+    scroll: bool,
     seconds: bool,
     step: u32,
     limits: Option<(Time, Time)>,
@@ -199,6 +217,7 @@ fn preview(
         title: config.text("title"),
         twenty_four: config.option("format") == "24h",
         input: config.option("mode") == "input",
+        scroll: config.option("mode") == "scroll",
         seconds,
         step: config.option("step").parse().unwrap_or(1),
         limits,
@@ -222,6 +241,8 @@ fn preview(
             }
             if spec.input {
                 state = state.input_mode();
+            } else if spec.scroll {
+                state = state.scroll_mode();
             }
             state
         });
@@ -313,6 +334,7 @@ fn code(config: &Config) -> String {
                 )
             }),
             (config.option("mode") == "input").then(|| "input_mode()".into()),
+            (config.option("mode") == "scroll").then(|| "scroll_mode()".into()),
         ],
     );
     let picker = chain(

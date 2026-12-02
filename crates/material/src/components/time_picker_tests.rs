@@ -18,6 +18,7 @@ pub(crate) fn labels() -> TimePickerLabels {
         cancel: s("Cancel"),
         switch_to_input: s("Keyboard"),
         switch_to_dial: s("Dial"),
+        switch_to_scroll: s("Scroll"),
         number: Rc::new(|n| n.to_string().into()),
         two_digits: Rc::new(|n| format!("{n:02}").into()),
         separator: s(":"),
@@ -366,6 +367,8 @@ fn the_time_separator_comes_from_the_labels(cx: &mut TestAppContext) {
         let state = view.read_with(cx, |h, _| h.0.clone());
         draw(cx);
         let dial = cx.debug_bounds("time-separator").unwrap().size.width;
+        // The mode switch cycles dial -> scroll -> input.
+        cx.update(|window, cx| state.update(cx, |s, cx| s.toggle_mode(window, cx)));
         cx.update(|window, cx| state.update(cx, |s, cx| s.toggle_mode(window, cx)));
         draw(cx);
         let hour = cx.debug_bounds("time-field-hour").unwrap();
@@ -440,4 +443,89 @@ fn a_dial_number_hovers_under_the_pointer(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(over_twelve, None, Modifiers::default());
     draw(cx);
     assert!(painted(cx));
+}
+
+#[gpui::test]
+fn scroll_columns_offer_hours_minutes_and_seconds(cx: &mut TestAppContext) {
+    init_picker(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        Harness(cx.new(|cx| {
+            TimePickerState::new(labels(), t(7, 30), window, cx)
+                .scroll_mode()
+                .minute_step(15)
+        }))
+    });
+    let state = view.read_with(cx, |h, _| h.0.clone());
+    draw(cx);
+    let (hours, minutes, mode) =
+        state.read_with(cx, |s, _| (s.scroll_hours(), s.scroll_minutes(), s.mode()));
+    assert_eq!(mode, TimeInputMode::Scroll);
+    assert_eq!(hours, (1..=12).collect::<Vec<_>>());
+    assert_eq!(minutes, vec![0, 15, 30, 45]);
+    let seconds = state.read_with(cx, |s, _| s.scroll_seconds());
+    assert_eq!(seconds.len(), 60);
+    // 24-hour clocks offer 0..=23.
+    cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.set_format(TimeFormat::TwentyFourHour, window, cx)
+        })
+    });
+    let hours = state.read_with(cx, |s, _| s.scroll_hours());
+    assert_eq!(hours, (0..24).collect::<Vec<_>>());
+}
+
+#[gpui::test]
+fn scroll_setters_respect_limits_and_cycle_modes(cx: &mut TestAppContext) {
+    init_picker(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        Harness(cx.new(|cx| {
+            TimePickerState::new(labels(), t(10, 0), window, cx)
+                .limits(t(9, 0), t(17, 0), window, cx)
+                .scroll_mode()
+        }))
+    });
+    let state = view.read_with(cx, |h, _| h.0.clone());
+    draw(cx);
+    // An hour outside the limits keeps the click inert.
+    cx.update(|window, cx| state.update(cx, |s, cx| s.set_hour(7, window, cx)));
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(10, 0));
+    cx.update(|window, cx| state.update(cx, |s, cx| s.set_hour(11, window, cx)));
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(11, 0));
+    // The mode switch cycles dial -> scroll -> input -> dial.
+    cx.update(|window, cx| state.update(cx, |s, cx| s.set_mode(TimeInputMode::Dial, window, cx)));
+    assert_eq!(state.read_with(cx, |s, _| s.mode()), TimeInputMode::Dial);
+    cx.update(|window, cx| state.update(cx, |s, cx| s.toggle_mode(window, cx)));
+    assert_eq!(state.read_with(cx, |s, _| s.mode()), TimeInputMode::Scroll);
+    cx.update(|window, cx| state.update(cx, |s, cx| s.toggle_mode(window, cx)));
+    assert_eq!(state.read_with(cx, |s, _| s.mode()), TimeInputMode::Input);
+    cx.update(|window, cx| state.update(cx, |s, cx| s.toggle_mode(window, cx)));
+    assert_eq!(state.read_with(cx, |s, _| s.mode()), TimeInputMode::Dial);
+}
+
+#[gpui::test]
+fn scroll_renders_selects_and_steps(cx: &mut TestAppContext) {
+    init_picker(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        Harness(cx.new(|cx| TimePickerState::new(labels(), t(9, 0), window, cx).scroll_mode()))
+    });
+    let state = view.read_with(cx, |h, _| h.0.clone());
+    draw(cx);
+    // Only the centered rows are realized: pick a visible one, then jump to
+    // :30 programmatically and check the columns re-center on it.
+    let minute = cx.debug_bounds("scroll-minute-1").expect("a minute row");
+    cx.simulate_click(minute.center(), Modifiers::default());
+    draw(cx);
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(9, 1));
+    cx.update(|window, cx| state.update(cx, |s, cx| s.set_minute(30, window, cx)));
+    draw(cx);
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(9, 30));
+    cx.debug_bounds("scroll-minute-30")
+        .expect("columns re-center");
+    assert_eq!(
+        state.read_with(cx, |s, _| s.current_unit()),
+        TimeUnit::Minute
+    );
+    cx.update(|window, cx| state.read(cx).scroll_focus().clone().focus(window, cx));
+    cx.simulate_keystrokes("up");
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(9, 31));
 }
