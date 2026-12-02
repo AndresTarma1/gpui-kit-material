@@ -14,7 +14,9 @@ pub use circular::{
 pub use indicator::{CircularProgress, circular_progress_size};
 /// The Expressive wave recipe, shared with opt-in wavy surfaces (the wavy
 /// slider): its amplitude gating, period and paint helpers.
-pub(crate) use linear::{DETERMINATE_WAVELENGTH, WAVE_PERIOD, WAVE_VISIBLE, wave_amplitude};
+pub(crate) use linear::{
+    DETERMINATE_WAVELENGTH, WAVE_AMPLITUDE, WAVE_PERIOD, WAVE_VISIBLE, wave_amplitude,
+};
 pub use linear::{
     LINEAR_INDETERMINATE_MS, LinearProgress, PROGRESS_THICK_THICKNESS, PROGRESS_THICKNESS,
     ProgressShape, linear_indeterminate_lines,

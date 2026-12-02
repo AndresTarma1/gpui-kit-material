@@ -244,8 +244,7 @@ impl RenderOnce for CircularProgress {
                 }
                 paint.amplitude = crate::motion::value(
                     (id.clone(), "wave-amplitude"),
-                    wave_amplitude(target) / super::linear::WAVE_AMPLITUDE
-                        * CIRCULAR_WAVE_AMPLITUDE,
+                    wave_amplitude(target, CIRCULAR_WAVE_AMPLITUDE),
                     window,
                     cx,
                 )

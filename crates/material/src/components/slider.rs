@@ -9,7 +9,8 @@
 use super::InteractionPreview;
 use super::interaction::ButtonFocusRing;
 use super::progress::{
-    DETERMINATE_WAVELENGTH, WAVE_PERIOD, WAVE_VISIBLE, dot, stroke_polyline, wave_amplitude,
+    DETERMINATE_WAVELENGTH, PROGRESS_THICKNESS, WAVE_AMPLITUDE, WAVE_PERIOD, WAVE_VISIBLE, dot,
+    stroke_polyline, wave_amplitude,
 };
 use crate::{
     color::ColorRole,
@@ -25,6 +26,7 @@ use gpui::{prelude::*, *};
 use gpui_base::slider::{
     Slider, SliderEvent, SliderIndicator, SliderState, SliderThumb, SliderTrack,
 };
+use std::time::Duration;
 
 mod range_group;
 
@@ -225,6 +227,14 @@ pub struct MaterialSlider {
     disabled: bool,
     preview: Option<InteractionPreview>,
     playback: Option<RepeatAnimationPlayback>,
+    /// Custom active/inactive track heights in design px (defaults follow
+    /// the size geometry, or the thin wave stroke when wavy). Applies to
+    /// the Expressive track; the classic track keeps its fixed geometry.
+    track_thickness: Option<(f32, f32)>,
+    /// Custom wave height and length in design px.
+    wave: Option<(f32, f32)>,
+    /// Time for one wavelength to travel.
+    wave_period: Option<Duration>,
 }
 
 impl MaterialSlider {
@@ -246,6 +256,9 @@ impl MaterialSlider {
             disabled: false,
             preview: None,
             playback: None,
+            track_thickness: None,
+            wave: None,
+            wave_period: None,
         }
     }
 
@@ -271,6 +284,26 @@ impl MaterialSlider {
     /// list's slider resumes its wave phase instead of restarting it.
     pub fn playback(mut self, playback: RepeatAnimationPlayback) -> Self {
         self.playback = Some(playback);
+        self
+    }
+    /// Custom active and inactive track heights in design px, for callers
+    /// that want something other than the size geometry (flat) or the thin
+    /// wave stroke and line (wavy). Sizes stay in design px like the rest
+    /// of the geometry.
+    pub fn track_thickness(mut self, active: f32, inactive: f32) -> Self {
+        self.track_thickness = Some((active, inactive));
+        self
+    }
+    /// Custom wave height (peak offset from the centerline) and length in
+    /// design px. Defaults to the progress recipe: 2.77dp amplitude on a
+    /// 40dp wavelength.
+    pub fn wave_shape(mut self, amplitude: f32, wavelength: f32) -> Self {
+        self.wave = Some((amplitude, wavelength));
+        self
+    }
+    /// Time for one wavelength to travel (default one second).
+    pub fn wave_period(mut self, period: Duration) -> Self {
+        self.wave_period = Some(period);
         self
     }
     pub fn size(mut self, size: SliderSize) -> Self {
@@ -403,6 +436,20 @@ fn active_span_fraction(is_range: bool, centered: bool, handles: &[f32]) -> f32 
     }
 }
 
+/// The painted active/inactive rail heights in design px: the caller's
+/// override when set, else the size geometry — or the thin wave stroke and
+/// line in wavy mode, so the rest of the rail matches the wave.
+fn resolve_thickness(shape: SliderShape, custom: Option<(f32, f32)>, track: f32) -> (f32, f32) {
+    match (custom, shape) {
+        (Some((active, inactive)), _) => (active.max(0.), inactive.max(0.)),
+        (None, SliderShape::Wavy) => {
+            let thin = f32::from(PROGRESS_THICKNESS);
+            (thin, thin)
+        }
+        (None, SliderShape::Flat) => (track, track),
+    }
+}
+
 /// Split the track around the handles. `handles` are fractions (one, or a
 /// range's two); `centered` grows the active track from the middle.
 fn track_segments(length: f32, handle: f32, handles: &[f32], centered: bool) -> Vec<Segment> {
@@ -509,6 +556,10 @@ struct TrackPaint {
     amplitude: f32,
     wavelength: f32,
     phase: f32,
+    /// The painted active/inactive rail heights in design px, resolved from
+    /// the caller's override or the shape's defaults.
+    active_thickness: f32,
+    inactive_thickness: f32,
     /// Pixels per design px.
     scale: f32,
 }
@@ -524,9 +575,9 @@ fn paint_wave(
     window: &mut Window,
 ) {
     let s = track.scale;
-    // The wave keeps the progress indicator's own stroke, however thick
-    // the rail is: a travelling line, not a filled band.
-    let t = f32::from(super::progress::PROGRESS_THICKNESS);
+    // The wave stroke follows the active track thickness: the thin
+    // progress stroke by default, or the caller's width.
+    let t = track.active_thickness;
     let horizontal = track.axis == Axis::Horizontal;
     let cy = f32::from(bounds.center().y);
     let cx = f32::from(bounds.center().x);
@@ -573,7 +624,6 @@ fn paint_track(bounds: Bounds<Pixels>, track: &TrackPaint, window: &mut Window) 
     } else {
         bounds.size.height
     }) / s;
-    let thickness = track.metrics.track;
     let segments = track_segments(length, track.handle, &track.handles, track.centered);
     // A main-axis span and a cross-axis centered band, in window px.
     let rect = |start: f32, end: f32, cross: f32| {
@@ -597,6 +647,11 @@ fn paint_track(bounds: Bounds<Pixels>, track: &TrackPaint, window: &mut Window) 
         }
     };
     for segment in &segments {
+        let thickness = if segment.active {
+            track.active_thickness
+        } else {
+            track.inactive_thickness
+        };
         if segment.active && track.amplitude > WAVE_VISIBLE {
             paint_wave(bounds, segment.start, segment.end, track, window);
             continue;
@@ -830,10 +885,14 @@ impl RenderOnce for MaterialSlider {
         };
         let live_hover = state::layer(paint.handle, paint.on_active, state::HOVER);
         let horizontal = self.axis == Axis::Horizontal;
+        // Custom rail heights apply to the Expressive track; the classic
+        // track keeps its fixed geometry.
+        let (active_thickness, inactive_thickness) =
+            resolve_thickness(self.shape, self.track_thickness, metrics.track);
         let cross = if classic {
             CLASSIC_TARGET
         } else {
-            metrics.handle
+            metrics.handle.max(active_thickness).max(inactive_thickness)
         };
         let format = self
             .format
@@ -1023,11 +1082,15 @@ impl RenderOnce for MaterialSlider {
             // wave at the rail's ends the way progress does at 0 and 1.
             let active_fraction = active_span_fraction(is_range, self.centered, &handles);
             let wavy = matches!(self.shape, SliderShape::Wavy) && !classic;
+            let (peak, wavelength) = self
+                .wave
+                .unwrap_or((WAVE_AMPLITUDE, DETERMINATE_WAVELENGTH));
+            let period = self.wave_period.unwrap_or(WAVE_PERIOD);
             let mut amplitude = 0.;
             if wavy {
                 amplitude = motion::value(
                     (id.clone(), "wave-amplitude"),
-                    wave_amplitude(active_fraction),
+                    wave_amplitude(active_fraction, peak),
                     window,
                     cx,
                 )
@@ -1043,8 +1106,10 @@ impl RenderOnce for MaterialSlider {
                 steps,
                 paint,
                 amplitude,
-                wavelength: DETERMINATE_WAVELENGTH,
+                wavelength,
                 phase: 0.,
+                active_thickness,
+                inactive_thickness,
                 scale,
             };
             // The icon sits inside the active track's leading end, or past the
@@ -1088,11 +1153,9 @@ impl RenderOnce for MaterialSlider {
             let track_view = if wavy && amplitude > WAVE_VISIBLE && self.preview.is_none() {
                 div()
                     .size_full()
-                    .repeat_when_visible(
-                        (id.clone(), "slider-wave"),
-                        WAVE_PERIOD,
-                        move |slot, t| slot.child(track_canvas(t)),
-                    )
+                    .repeat_when_visible((id.clone(), "slider-wave"), period, move |slot, t| {
+                        slot.child(track_canvas(t))
+                    })
                     .playback(playback)
                     .into_any_element()
             } else {
@@ -1416,13 +1479,33 @@ mod tests {
 
     #[test]
     fn the_wave_flattens_at_the_rails_ends() {
-        assert_eq!(wave_amplitude(0.1), 0.);
-        assert!(wave_amplitude(0.5) > 0.);
-        assert_eq!(wave_amplitude(0.95), 0.);
+        assert_eq!(wave_amplitude(0.1, WAVE_AMPLITUDE), 0.);
+        assert!(wave_amplitude(0.5, WAVE_AMPLITUDE) > 0.);
+        assert_eq!(wave_amplitude(0.95, WAVE_AMPLITUDE), 0.);
         // A standard slider at 5% flattens its wave like progress at 0.05.
         assert_eq!(
-            wave_amplitude(active_span_fraction(false, false, &[0.05])),
+            wave_amplitude(active_span_fraction(false, false, &[0.05]), WAVE_AMPLITUDE),
             0.
+        );
+        // A custom peak scales the gating instead of replacing it.
+        assert_eq!(wave_amplitude(0.5, 9.), 9.);
+    }
+
+    #[test]
+    fn custom_thickness_overrides_each_side() {
+        // Flat defaults to the size geometry on both sides.
+        assert_eq!(resolve_thickness(SliderShape::Flat, None, 40.), (40., 40.));
+        // Wavy defaults to the thin wave stroke and line.
+        let (active, inactive) = resolve_thickness(SliderShape::Wavy, None, 40.);
+        assert_eq!((active, inactive), (4., 4.));
+        // Callers override each side, clamped at zero.
+        assert_eq!(
+            resolve_thickness(SliderShape::Flat, Some((8., 2.)), 40.),
+            (8., 2.)
+        );
+        assert_eq!(
+            resolve_thickness(SliderShape::Wavy, Some((-1., 6.)), 40.),
+            (0., 6.)
         );
     }
 

@@ -342,9 +342,9 @@ fn bar_canvas(active: Active, paint: BarPaint) -> impl IntoElement {
 pub(crate) const WAVE_VISIBLE: f32 = 0.01;
 
 /// Determinate amplitude: flat at or below 10% and at or above 95%.
-pub(crate) fn wave_amplitude(amount: f32) -> f32 {
+pub(crate) fn wave_amplitude(amount: f32, peak: f32) -> f32 {
     if amount > 0.1 && amount < 0.95 {
-        WAVE_AMPLITUDE
+        peak
     } else {
         0.
     }
@@ -394,7 +394,7 @@ impl RenderOnce for LinearProgress {
                 }
                 paint.amplitude = crate::motion::value(
                     (id.clone(), "wave-amplitude"),
-                    wave_amplitude(target),
+                    wave_amplitude(target, WAVE_AMPLITUDE),
                     window,
                     cx,
                 )
@@ -512,9 +512,9 @@ mod linear_tests {
 
     #[test]
     fn the_wave_flattens_near_empty_and_full() {
-        assert_eq!(wave_amplitude(0.1), 0.);
-        assert_eq!(wave_amplitude(0.5), WAVE_AMPLITUDE);
-        assert_eq!(wave_amplitude(0.95), 0.);
+        assert_eq!(wave_amplitude(0.1, WAVE_AMPLITUDE), 0.);
+        assert_eq!(wave_amplitude(0.5, WAVE_AMPLITUDE), WAVE_AMPLITUDE);
+        assert_eq!(wave_amplitude(0.95, WAVE_AMPLITUDE), 0.);
     }
 
     /// `.Building Blocks/Progress indicator/Width 4/Segment - wave`, measured.
