@@ -202,7 +202,7 @@ fn overlays_rows_and_items_announce_names_and_states(cx: &mut TestAppContext) {
         Screen(cx.new(|cx| {
             let time = jiff::civil::Time::new(7, 0, 0, 0).unwrap();
             let mut picker = TimePickerState::new(time_labels(), time, window, cx);
-            picker.toggle_mode(window, cx);
+            picker.set_mode(TimeInputMode::Input, window, cx);
             picker
         }))
     });
