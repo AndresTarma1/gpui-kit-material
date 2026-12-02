@@ -524,7 +524,9 @@ fn paint_wave(
     window: &mut Window,
 ) {
     let s = track.scale;
-    let t = track.metrics.track;
+    // The wave keeps the progress indicator's own stroke, however thick
+    // the rail is: a travelling line, not a filled band.
+    let t = f32::from(super::progress::PROGRESS_THICKNESS);
     let horizontal = track.axis == Axis::Horizontal;
     let cy = f32::from(bounds.center().y);
     let cx = f32::from(bounds.center().x);
