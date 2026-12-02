@@ -367,6 +367,7 @@ pub struct NavigationItem {
     position: Option<(usize, usize)>,
     fill: bool,
     ripple: bool,
+    height: Option<f32>,
     on_click: Option<ClickHandler>,
 }
 
@@ -383,8 +384,18 @@ impl NavigationItem {
             position: None,
             fill: false,
             ripple: true,
+            height: None,
             on_click: None,
         }
+    }
+    /// Override the item's height in dp (its layout's height otherwise).
+    ///
+    /// The rail morphs this between its collapsed and expanded heights
+    /// through an expand animation instead of swapping it, following
+    /// `WideNavigationRailLayout`'s animated `itemMinHeight`.
+    fn item_height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
     }
     /// Whether presses spread a ripple (on by default); the state layer
     /// shows either way.
@@ -547,22 +558,27 @@ impl RenderOnce for NavigationItem {
 
         let click_focus = focus.clone();
         let on_click = self.on_click.filter(|_| enabled && preview.is_none());
+        let height = self.height.unwrap_or(geometry.item_height);
         let vertical_top = if self.show_label {
             geometry.top
         } else {
-            (geometry.item_height - geometry.pill_height) / 2.
+            (height - geometry.pill_height) / 2.
         };
         gpui_base::Tab::new(self.id)
             .group(ITEM_GROUP)
             .selected(selected)
             .disabled(disabled)
+            .when(cfg!(test), |tab| {
+                let value = item.value.clone();
+                tab.debug_selector(move || format!("nav-item-{value}"))
+            })
             .accessibility_label(item.label.clone())
             .when_some(self.position, |tab, (index, count)| {
                 tab.set_position(index + 1, count)
             })
             .track_focus(&focus)
             .flex_shrink_0()
-            .h(rem(geometry.item_height))
+            .h(rem(height))
             .when(self.fill, |tab| tab.flex_1().min_w_0())
             .map(|tab| match self.layout {
                 NavItemLayout::Vertical => tab
@@ -977,6 +993,12 @@ impl NavigationRail {
         self.selected = Some(value.into());
         self
     }
+    /// Show the wide rail: items switch to their horizontal pills while
+    /// width, spacing and item height morph on the spatial spring, with no
+    /// content fade. This follows Compose's `WideNavigationRailLayout`:
+    /// animated widths on `DefaultSpatial` (`FastSpatial` when modal) plus
+    /// animated item spacing and min height, while item internals swap
+    /// instantly. Collapsed width stays the kit's 96dp.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = expanded;
         self
@@ -1043,6 +1065,7 @@ const SECTION_HEIGHT: f32 = 36.;
 impl RenderOnce for NavigationRail {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let expanded = self.expanded;
+        let modal = self.modal && expanded;
         let width = motion::token_value(
             (self.id.clone(), "rail-width"),
             if expanded {
@@ -1052,11 +1075,40 @@ impl RenderOnce for NavigationRail {
             } else {
                 RAIL_COLLAPSED_WIDTH
             },
-            MotionToken::DefaultSpatial,
+            // Material animates a modal rail on the fast spatial spring and
+            // a docked one on the default spatial spring (WideNavigationRailLayout
+            // picks modalAnimationSpec or animationSpec for its widths).
+            if modal {
+                MotionToken::FastSpatial
+            } else {
+                MotionToken::DefaultSpatial
+            },
             window,
             cx,
         )
         .max(0.);
+        // Material morphs the rail's spacing and item height through the
+        // expand animation instead of swapping them: WideNavigationRailLayout
+        // animates itemVerticalSpacedBy (collapsed token to 0dp) and
+        // itemMinHeight on the default spatial spring, with no content fade.
+        let gap = motion::token_value(
+            (self.id.clone(), "rail-gap"),
+            if expanded { 0. } else { RAIL_ITEM_GAP },
+            MotionToken::DefaultSpatial,
+            window,
+            cx,
+        );
+        let item_height = motion::token_value(
+            (self.id.clone(), "rail-item-height"),
+            if expanded {
+                NavItemLayout::Expanded.geometry().item_height
+            } else {
+                NavItemLayout::Vertical.geometry().item_height
+            },
+            MotionToken::DefaultSpatial,
+            window,
+            cx,
+        );
         // A hidden rail keeps nothing focusable once it has closed.
         let hidden = self.hide_collapsed && !expanded && width < 1.;
         let ripple = self.ripple;
@@ -1074,7 +1126,6 @@ impl RenderOnce for NavigationRail {
             NavItemLayout::Vertical
         };
         let count = self.items.len();
-        let modal = self.modal && expanded;
         let mut sections = self.sections;
         sections.sort_by_key(|(before, _)| *before);
         let mut sections = sections.into_iter().peekable();
@@ -1084,9 +1135,8 @@ impl RenderOnce for NavigationRail {
             .w_full()
             .flex()
             .flex_col()
-            .when(!expanded, |lane| {
-                lane.items_center().gap(rem(RAIL_ITEM_GAP))
-            });
+            .when(!expanded, |lane| lane.items_center())
+            .gap(rem(gap));
         let items = if hidden { Vec::new() } else { self.items };
         for (index, item) in items.into_iter().enumerate() {
             while let Some((_, header)) = sections.next_if(|(before, _)| *before <= index) {
@@ -1104,6 +1154,7 @@ impl RenderOnce for NavigationRail {
                 .layout(layout)
                 .selected(selected)
                 .ripple(ripple)
+                .item_height(item_height)
                 .roving(
                     list.handles[index].clone(),
                     list.entry == Some(index),
@@ -1118,18 +1169,10 @@ impl RenderOnce for NavigationRail {
             }
         }
         let lane = list.roving.install(lane);
-        // The entering layout fades in while the width moves.
-        let lane = motion::enter(
-            (
-                self.id.clone(),
-                if expanded {
-                    "rail-expanded"
-                } else {
-                    "rail-collapsed"
-                },
-            ),
-            lane,
-        );
+        // Material morphs the rail without fading its content: one mounted
+        // lane, so expanding keeps items and focus while width, spacing and
+        // item height move (WideNavigationRailLayout has no content fade).
+        let lane = motion::enter((self.id.clone(), "rail-lane"), lane);
         let (menu, fab) = if hidden {
             (None, None)
         } else {
@@ -1155,6 +1198,7 @@ impl RenderOnce for NavigationRail {
             .id(self.id)
             .role(Role::Navigation)
             .aria_label(self.label)
+            .when(cfg!(test), |rail| rail.debug_selector(|| "nav-rail".into()))
             .relative()
             .h_full()
             .w(rem(width))

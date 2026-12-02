@@ -363,6 +363,94 @@ fn the_rail_width_springs_between_collapsed_and_expanded(cx: &mut TestAppContext
     assert_eq!(expanded.left(), px(20.), "20dp leading inset");
 }
 
+fn item_bounds(cx: &mut VisualTestContext, value: &str) -> gpui::Bounds<gpui::Pixels> {
+    cx.debug_bounds(Box::leak(format!("nav-item-{value}").into_boxed_str()))
+        .expect("the item is drawn")
+}
+
+fn item_height(cx: &mut VisualTestContext, value: &str) -> gpui::Pixels {
+    item_bounds(cx, value).size.height
+}
+
+#[gpui::test]
+fn expanding_morphs_item_height_and_spacing(cx: &mut TestAppContext) {
+    let (view, cx) = harness(cx, true);
+    settle(cx);
+    assert_eq!(item_height(cx, "d0"), px(64.));
+    // d1 and d2 have no section header between them, so their distance is
+    // the lane's own gap.
+    let gap =
+        |cx: &mut VisualTestContext| item_bounds(cx, "d2").top() - item_bounds(cx, "d1").bottom();
+    assert_eq!(gap(cx), px(4.), "collapsed items sit 4dp apart");
+    view.update(cx, |view, cx| {
+        view.expanded = true;
+        cx.notify();
+    });
+    draw(cx);
+    cx.executor().advance_clock(Duration::from_millis(60));
+    draw(cx);
+    let mid_height = item_height(cx, "d0");
+    assert!(
+        mid_height < px(64.),
+        "height morphs instead of jumping, got {mid_height:?}"
+    );
+    let mid_gap = gap(cx);
+    assert!(
+        mid_gap < px(4.),
+        "spacing morphs instead of jumping, got {mid_gap:?}"
+    );
+    settle(cx);
+    assert_eq!(item_height(cx, "d0"), px(56.));
+}
+
+#[gpui::test]
+fn expanding_keeps_the_focused_item_focused(cx: &mut TestAppContext) {
+    let (view, cx) = harness(cx, true);
+    settle(cx);
+    let spot = pill(cx, "d0").center();
+    cx.simulate_click(spot, Modifiers::default());
+    draw(cx);
+    let focused = cx
+        .update(|window, cx| window.focused(cx))
+        .expect("d0 takes focus on click");
+    let id = format!("{focused:?}");
+    view.update(cx, |view, cx| {
+        view.expanded = true;
+        cx.notify();
+    });
+    draw(cx);
+    settle(cx);
+    let again = cx
+        .update(|window, cx| window.focused(cx))
+        .expect("focus survives expanding");
+    assert_eq!(format!("{again:?}"), id);
+}
+
+#[gpui::test]
+fn a_modal_rail_opens_at_full_width_without_motion(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_base::init(cx);
+        super::roving::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let (view, cx) = cx.add_window_view(|_, _| GroundRail {
+        container: None,
+        modal: false,
+    });
+    draw(cx);
+    view.update(cx, |view, cx| {
+        view.modal = true;
+        cx.notify();
+    });
+    draw(cx);
+    let rail = cx.debug_bounds("nav-rail").expect("the rail is drawn");
+    assert_eq!(
+        rail.size.width,
+        px(220.),
+        "reduced motion jumps to the expanded width"
+    );
+}
+
 #[gpui::test]
 fn previewed_items_are_specimens(cx: &mut TestAppContext) {
     struct Specimen;
