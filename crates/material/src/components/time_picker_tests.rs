@@ -448,6 +448,149 @@ fn a_dial_number_hovers_under_the_pointer(cx: &mut TestAppContext) {
     assert!(painted(cx));
 }
 
+/// Where dial number `hour` (1-12) sits, in pixels.
+fn hour_spot(dial: gpui::Bounds<gpui::Pixels>, hour: u32) -> gpui::Point<gpui::Pixels> {
+    use std::f32::consts::PI;
+    let scale = f32::from(dial.size.width) / 256.;
+    let a = (hour % 12) as f32 / 12. * 2. * PI;
+    gpui::point(
+        dial.origin.x + px((128. + 104. * a.sin()) * scale),
+        dial.origin.y + px((128. - 104. * a.cos()) * scale),
+    )
+}
+
+/// Logical centers of every quad painting the dial-number hover fill.
+fn dial_hover_spots(cx: &mut VisualTestContext) -> Vec<gpui::Point<f32>> {
+    let scale = cx.update(|window, _| window.scale_factor());
+    let hover = gpui::Background::from(dial_number_hover(false));
+    cx.update(|window, _| {
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| quad.background == hover)
+            .map(|quad| {
+                let c = quad.bounds.center();
+                gpui::point(c.x.0 / scale, c.y.0 / scale)
+            })
+            .collect()
+    })
+}
+
+/// Hovering dial numbers keeps working after selecting another number and
+/// after the dial moves on to another unit: the highlight follows the
+/// cursor instead of sticking or going dead.
+#[gpui::test]
+fn dial_hover_survives_reselect_and_unit_change(cx: &mut TestAppContext) {
+    init_picker(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        Harness(cx.new(|cx| TimePickerState::new(labels(), t(7, 0), window, cx)))
+    });
+    let state = view.read_with(cx, |h, _| h.0.clone());
+    draw(cx);
+    let hover = gpui::Background::from(dial_number_hover(false));
+    let painted = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| quad.background == hover)
+        })
+    };
+    // Baseline: hovering 12 highlights it, and only it.
+    let dial = cx.debug_bounds("clock-dial").unwrap();
+    let twelve = hour_spot(dial, 12);
+    cx.simulate_mouse_move(twelve, None, Modifiers::default());
+    draw(cx);
+    assert!(painted(cx), "hour 12 highlights");
+    for spot in dial_hover_spots(cx) {
+        let dx = (spot.x - f32::from(twelve.x)).abs();
+        let dy = (spot.y - f32::from(twelve.y)).abs();
+        assert!(dx < 30. && dy < 30., "hover stays on hour 12, got {spot:?}");
+    }
+    // Clicking 1 selects it (as a press would) and the hand swings over;
+    // hovering 2 must light up while the hand is still travelling.
+    cx.update(|window, cx| state.update(cx, |s, cx| s.set_time(t(1, 0), window, cx)));
+    cx.executor().advance_clock(Duration::from_millis(60));
+    draw(cx);
+    let dial = cx.debug_bounds("clock-dial").unwrap();
+    let two = hour_spot(dial, 2);
+    cx.simulate_mouse_move(two, None, Modifiers::default());
+    draw(cx);
+    assert!(painted(cx), "hour 2 highlights mid-swing");
+    for spot in dial_hover_spots(cx) {
+        let dx = (spot.x - f32::from(two.x)).abs();
+        let dy = (spot.y - f32::from(two.y)).abs();
+        assert!(dx < 30. && dy < 30., "hover moves to hour 2, got {spot:?}");
+    }
+    cx.executor().advance_clock(Duration::from_secs(2));
+    draw(cx);
+    let dial = cx.debug_bounds("clock-dial").unwrap();
+    cx.simulate_mouse_move(hour_spot(dial, 2), None, Modifiers::default());
+    draw(cx);
+    assert!(painted(cx), "hour 2 highlights after reselect");
+    // A real press-and-release on 1 selects it; hovering 2 afterwards must
+    // still light up exactly where the cursor is.
+    let one = hour_spot(cx.debug_bounds("clock-dial").unwrap(), 1);
+    cx.simulate_click(one, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    draw(cx);
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(1, 0));
+    let dial = cx.debug_bounds("clock-dial").unwrap();
+    let after = hour_spot(dial, 2);
+    cx.simulate_mouse_move(after, None, Modifiers::default());
+    draw(cx);
+    let spots = dial_hover_spots(cx);
+    assert!(!spots.is_empty(), "hour 2 highlights after a real click");
+    for spot in spots {
+        let dx = (spot.x - f32::from(after.x)).abs();
+        let dy = (spot.y - f32::from(after.y)).abs();
+        assert!(dx < 30. && dy < 30., "hover sits on hour 2, got {spot:?}");
+    }
+    // A press-drag-release (as real clicks often are) must not break hover
+    // afterwards either.
+    let dial = cx.debug_bounds("clock-dial").unwrap();
+    let from = hour_spot(dial, 5);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    let dial = cx.debug_bounds("clock-dial").unwrap();
+    cx.simulate_mouse_move(hour_spot(dial, 6), None, Modifiers::default());
+    draw(cx);
+    let dial = cx.debug_bounds("clock-dial").unwrap();
+    cx.simulate_mouse_up(hour_spot(dial, 6), MouseButton::Left, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    draw(cx);
+    let dial = cx.debug_bounds("clock-dial").unwrap();
+    let seven = hour_spot(dial, 7);
+    cx.simulate_mouse_move(seven, None, Modifiers::default());
+    draw(cx);
+    let spots = dial_hover_spots(cx);
+    assert!(!spots.is_empty(), "hour 7 highlights after a drag-click");
+    for spot in spots {
+        let dx = (spot.x - f32::from(seven.x)).abs();
+        let dy = (spot.y - f32::from(seven.y)).abs();
+        assert!(dx < 30. && dy < 30., "hover sits on hour 7, got {spot:?}");
+    }
+    // Moving on to the minute unit keeps hover alive too.
+    cx.update(|_window, cx| state.update(cx, |s, cx| s.set_unit(TimeUnit::Minute, cx)));
+    draw(cx);
+    let dial = cx.debug_bounds("clock-dial").unwrap();
+    let fifteen = hour_spot(dial, 3);
+    cx.simulate_mouse_move(fifteen, None, Modifiers::default());
+    draw(cx);
+    assert!(
+        painted(cx),
+        "a minute number highlights after the unit change"
+    );
+    for spot in dial_hover_spots(cx) {
+        let dx = (spot.x - f32::from(fifteen.x)).abs();
+        let dy = (spot.y - f32::from(fifteen.y)).abs();
+        assert!(
+            dx < 30. && dy < 30.,
+            "hover lands on minute 15, got {spot:?}"
+        );
+    }
+}
+
 /// Which minute rows paint the unselected hover fill right now, by value.
 /// A live hover reports exactly the row under the cursor; a stuck one keeps
 /// reporting the old row (or several at once).
@@ -502,6 +645,61 @@ fn scroll_hover_hands_off_inside_a_modal(cx: &mut TestAppContext) {
         vec![3],
         "hover hands off after modal reselect"
     );
+}
+
+struct DialogDialHarness(Entity<TimePickerState>);
+#[cfg(feature = "dialogs")]
+impl Render for DialogDialHarness {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(px(14.));
+        div().size_full().child(
+            MaterialDialog::new("dialog")
+                .headline("Select time")
+                .modal(true)
+                .content(TimePicker::new("dialog-dial", &self.0)),
+        )
+    }
+}
+
+/// The video repro: in a modal dialog, hovering dial numbers must keep
+/// working after clicking one (which also advances the dial's unit).
+#[cfg(feature = "dialogs")]
+#[gpui::test]
+fn dial_hover_survives_click_inside_a_modal(cx: &mut TestAppContext) {
+    init_picker(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        DialogDialHarness(cx.new(|cx| TimePickerState::new(labels(), t(9, 0), window, cx)))
+    });
+    let state = view.read_with(cx, |h, _| h.0.clone());
+    draw(cx);
+    let dial = cx.debug_bounds("clock-dial").unwrap();
+    cx.simulate_mouse_move(hour_spot(dial, 12), None, Modifiers::default());
+    draw(cx);
+    assert!(!dial_hover_spots(cx).is_empty(), "hour 12 highlights");
+    // Clicking 1 selects it and the release moves on to minutes.
+    let one = hour_spot(cx.debug_bounds("clock-dial").unwrap(), 1);
+    cx.simulate_click(one, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    draw(cx);
+    assert_eq!(state.read_with(cx, |s, _| s.time()), t(1, 0));
+    assert_eq!(
+        state.read_with(cx, |s, _| s.current_unit()),
+        TimeUnit::Minute
+    );
+    // Hovering minute numbers must light up exactly where the cursor is.
+    for minute in [10u32, 20, 30] {
+        let dial = cx.debug_bounds("clock-dial").unwrap();
+        let spot = hour_spot(dial, minute / 5);
+        cx.simulate_mouse_move(spot, None, Modifiers::default());
+        draw(cx);
+        let spots = dial_hover_spots(cx);
+        assert!(!spots.is_empty(), "minute {minute} highlights");
+        for spot in spots {
+            let dx = (spot.x - f32::from(hour_spot(dial, minute / 5).x)).abs();
+            let dy = (spot.y - f32::from(hour_spot(dial, minute / 5).y)).abs();
+            assert!(dx < 30. && dy < 30., "hover sits on minute {minute}");
+        }
+    }
 }
 
 fn hovered_minutes(cx: &mut VisualTestContext) -> Vec<u32> {
