@@ -1296,13 +1296,11 @@ impl RenderOnce for NavigationRail {
             .flex_col()
             .flex_shrink_0()
             .gap(rem(RAIL_ITEM_GAP))
-            .map(|header| {
-                if grown {
-                    header.items_start().pl(rem(20.))
-                } else {
-                    header.w_full().items_center().ml(rem(shift))
-                }
-            })
+            // The header never moves: menu and FAB stay left-anchored at
+            // the 20dp inset in both states, so toggling only swaps the
+            // menu icon and the FAB's width. (The items below still pin
+            // their center through the morph via `shift`.)
+            .map(|header| header.items_start().pl(rem(20.)))
             .children(menu)
             .children(fab);
         let on_dismiss = self.on_dismiss.filter(|_| modal);
