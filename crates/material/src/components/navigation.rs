@@ -368,6 +368,7 @@ pub struct NavigationItem {
     fill: bool,
     ripple: bool,
     height: Option<f32>,
+    rail_morph: Option<(f32, f32)>,
     on_click: Option<ClickHandler>,
 }
 
@@ -385,6 +386,7 @@ impl NavigationItem {
             fill: false,
             ripple: true,
             height: None,
+            rail_morph: None,
             on_click: None,
         }
     }
@@ -433,11 +435,57 @@ impl NavigationItem {
         self.fill = true;
         self
     }
+    /// Morph between the collapsed and expanded rail item on `progress`
+    /// (0 collapsed to 1 expanded), pinning the item's center with `shift`
+    /// while the lane centers it in the animating width. This mirrors
+    /// Compose's `AnimatedNavigationItem` `iconPositionProgress`: the label
+    /// fades out below the icon and back in sliding right from it, while
+    /// pill and item heights morph continuously and the swap of structures
+    /// itself stays invisible.
+    fn rail_morph(mut self, progress: f32, shift: f32) -> Self {
+        self.rail_morph = Some((progress, shift));
+        self
+    }
 }
 
 impl RenderOnce for NavigationItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let geometry = self.layout.geometry();
+        let morph = self.rail_morph;
+        // An expanding rail morphs between item structures halfway through
+        // its progress, mirroring AnimatedNavigationItem: label placement
+        // branches on progress < 0.5 while position and alpha follow it
+        // continuously, so the swap itself is invisible.
+        let struct_layout = match morph {
+            Some((progress, _)) if progress < 0.5 => NavItemLayout::Vertical,
+            Some(_) => NavItemLayout::Expanded,
+            None => self.layout,
+        };
+        let geometry = struct_layout.geometry();
+        let collapsed = NavItemLayout::Vertical.geometry();
+        let expanded = NavItemLayout::Expanded.geometry();
+        let lerp = |from: f32, to: f32, progress: f32| from + (to - from) * progress;
+        let pill_height = match morph {
+            Some((progress, _)) => lerp(collapsed.pill_height, expanded.pill_height, progress),
+            None => geometry.pill_height,
+        };
+        // The padding completes by halfway so the icon never shifts
+        // sideways when the structure swaps: centered in the collapsed
+        // pill and 16dp-padded in the expanded one both put it at the same
+        // x while the lane pins the item's center.
+        let pill_padding = match morph {
+            Some((progress, _)) => lerp(
+                collapsed.pill_padding,
+                expanded.pill_padding,
+                (progress * 2.).min(1.),
+            ),
+            None => geometry.pill_padding,
+        };
+        let pill_min_width = match morph {
+            Some((progress, _)) => {
+                lerp(collapsed.pill_min_width, expanded.pill_min_width, progress)
+            }
+            None => geometry.pill_min_width,
+        };
         let item = self.item;
         let preview = item.preview;
         let disabled = item.is_disabled();
@@ -466,14 +514,26 @@ impl RenderOnce for NavigationItem {
         });
         let focus = focus.tab_stop(self.tab_stop && enabled && preview.is_none());
 
-        let label = |id: &'static str| {
-            div()
+        let label = |id: &'static str, slide: bool| {
+            let mut text = div()
                 .id(id)
                 .flex_shrink_0()
                 .whitespace_nowrap()
                 .text_color(paint.label)
                 .map(|label| type_role(label, geometry.label))
-                .child(item.label.clone())
+                .when(cfg!(test), |text| {
+                    let value = item.value.clone();
+                    text.debug_selector(move || format!("nav-label-{value}"))
+                })
+                .child(item.label.clone());
+            if let Some((progress, _)) = morph {
+                // Compose's label alpha: opaque at both ends, gone halfway.
+                text = text.opacity((4. * (progress - 0.5) * (progress - 0.5)).clamp(0., 1.));
+                if slide {
+                    text = text.ml(rem(-LABEL_SLIDE * (1. - progress)));
+                }
+            }
+            text
         };
         let scale = paint.indicator_scale;
         let inset = relative((1. - scale) / 2.);
@@ -510,16 +570,16 @@ impl RenderOnce for NavigationItem {
                 &item.badge
             },
         );
-        let pill_height = rem(geometry.pill_height);
+        let pill_box = rem(pill_height);
         let pill = div()
             .relative()
             .flex()
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .h(pill_height)
-            .min_w(rem(geometry.pill_min_width))
-            .px(rem(geometry.pill_padding))
+            .h(pill_box)
+            .min_w(rem(pill_min_width))
+            .px(rem(pill_padding))
             .gap(rem(geometry.gap))
             .rounded_full()
             .when(cfg!(test), |pill| {
@@ -528,14 +588,23 @@ impl RenderOnce for NavigationItem {
             })
             .children(indicator)
             .child(layer)
-            .child(icon)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .size(rem(24.))
+                    .when(cfg!(test), |slot| {
+                        let value = item.value.clone();
+                        slot.debug_selector(move || format!("nav-icon-{value}"))
+                    })
+                    .child(icon),
+            )
             .when(!geometry.vertical && self.show_label, |pill| {
-                pill.child(label("nav-label"))
+                pill.child(label("nav-label", true))
             })
             .when_some(trailing, |pill, text| {
                 pill.child(large_badge("badge", text))
             });
-        let radius = pill_height.to_pixels(window.rem_size()) / 2.;
+        let radius = pill_box.to_pixels(window.rem_size()) / 2.;
         let ink = if selected {
             color(ColorRole::ON_SECONDARY_CONTAINER)
         } else {
@@ -559,10 +628,18 @@ impl RenderOnce for NavigationItem {
         let click_focus = focus.clone();
         let on_click = self.on_click.filter(|_| enabled && preview.is_none());
         let height = self.height.unwrap_or(geometry.item_height);
-        let vertical_top = if self.show_label {
-            geometry.top
-        } else {
-            (height - geometry.pill_height) / 2.
+        let vertical_top = match morph {
+            Some((progress, _)) => {
+                let centered = (height - pill_height) / 2.;
+                collapsed.top + (centered - collapsed.top) * progress
+            }
+            None => {
+                if self.show_label {
+                    geometry.top
+                } else {
+                    (height - geometry.pill_height) / 2.
+                }
+            }
         };
         gpui_base::Tab::new(self.id)
             .group(ITEM_GROUP)
@@ -580,25 +657,38 @@ impl RenderOnce for NavigationItem {
             .flex_shrink_0()
             .h(rem(height))
             .when(self.fill, |tab| tab.flex_1().min_w_0())
-            .map(|tab| match self.layout {
-                NavItemLayout::Vertical => tab
-                    .flex_col()
-                    .justify_start()
-                    .items_center()
-                    .pt(rem(vertical_top))
-                    .gap(rem(geometry.gap)),
+            .map(|tab| match struct_layout {
+                NavItemLayout::Vertical => {
+                    let tab = tab
+                        .flex_col()
+                        .justify_start()
+                        .items_center()
+                        .pt(rem(vertical_top))
+                        .gap(rem(geometry.gap));
+                    match morph {
+                        // Pin the item's center while the lane centers it in
+                        // the animating width, so the icon never drifts.
+                        Some((_, shift)) => tab.ml(rem(shift)),
+                        None => tab,
+                    }
+                }
                 NavItemLayout::Horizontal => tab.flex_row().items_center().justify_center(),
-                NavItemLayout::Expanded => tab
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .justify_start()
-                    .px(rem(geometry.inset)),
+                NavItemLayout::Expanded => {
+                    let tab = tab
+                        .w_full()
+                        .flex_row()
+                        .justify_start()
+                        .px(rem(geometry.inset));
+                    match morph {
+                        Some(_) => tab.pt(rem(vertical_top)),
+                        None => tab.items_center(),
+                    }
+                }
             })
             .when(on_click.is_some(), |tab| tab.cursor_pointer())
             .child(ring)
             .when(geometry.vertical && self.show_label, |tab| {
-                tab.child(label("nav-label"))
+                tab.child(label("nav-label", false))
             })
             .when_some(on_click, |tab, handler| {
                 tab.on_click(move |event, window, cx| {
@@ -1055,6 +1145,10 @@ impl NavigationRail {
     }
 }
 
+/// The settled expanded label's offset from its pill's left edge, which the
+/// label slides in from while expanding: 16dp padding, the 24dp icon and
+/// the 8dp icon-to-label gap (Compose's `labelXStartIcon`).
+const LABEL_SLIDE: f32 = 16. + 24. + 8.;
 /// Top padding above a rail's menu button.
 const RAIL_TOP: f32 = 44.;
 /// Space between the menu/FAB block and the destinations.
@@ -1120,7 +1214,24 @@ impl RenderOnce for NavigationRail {
             window,
             cx,
         );
-        let layout = if expanded {
+        // The item morph progress: Compose's AnimatedNavigationItem
+        // `iconPositionProgress`, 0 collapsed to 1 expanded on the same
+        // spatial spring as the width, so label, icon, pill and rail move
+        // as one. Structures branch on its halfway point, where the label
+        // alpha (opaque at both ends, gone halfway) hides the swap.
+        let progress = motion::token_value(
+            (self.id.clone(), "rail-expand-progress"),
+            if expanded { 1. } else { 0. },
+            MotionToken::DefaultSpatial,
+            window,
+            cx,
+        )
+        .clamp(0., 1.);
+        let grown = progress >= 0.5;
+        // Pin the items' center while the lane centers them in the
+        // animating width, so the icon never drifts sideways.
+        let shift = RAIL_COLLAPSED_WIDTH - width;
+        let layout = if grown {
             NavItemLayout::Expanded
         } else {
             NavItemLayout::Vertical
@@ -1135,12 +1246,12 @@ impl RenderOnce for NavigationRail {
             .w_full()
             .flex()
             .flex_col()
-            .when(!expanded, |lane| lane.items_center())
+            .when(!grown, |lane| lane.items_center())
             .gap(rem(gap));
         let items = if hidden { Vec::new() } else { self.items };
         for (index, item) in items.into_iter().enumerate() {
             while let Some((_, header)) = sections.next_if(|(before, _)| *before <= index) {
-                if expanded {
+                if grown {
                     lane = lane.child(section_header(index, header));
                 }
             }
@@ -1155,6 +1266,7 @@ impl RenderOnce for NavigationRail {
                 .selected(selected)
                 .ripple(ripple)
                 .item_height(item_height)
+                .rail_morph(progress, shift)
                 .roving(
                     list.handles[index].clone(),
                     list.entry == Some(index),
@@ -1163,7 +1275,7 @@ impl RenderOnce for NavigationRail {
                 .on_click(move |event, window, cx| click(event, window, cx)),
             );
         }
-        if expanded {
+        if grown {
             for (index, header) in sections {
                 lane = lane.child(section_header(index, header));
             }
@@ -1185,10 +1297,10 @@ impl RenderOnce for NavigationRail {
             .flex_shrink_0()
             .gap(rem(RAIL_ITEM_GAP))
             .map(|header| {
-                if expanded {
+                if grown {
                     header.items_start().pl(rem(20.))
                 } else {
-                    header.w_full().items_center()
+                    header.w_full().items_center().ml(rem(shift))
                 }
             })
             .children(menu)

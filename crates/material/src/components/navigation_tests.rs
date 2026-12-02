@@ -372,6 +372,17 @@ fn item_height(cx: &mut VisualTestContext, value: &str) -> gpui::Pixels {
     item_bounds(cx, value).size.height
 }
 
+fn icon_left(cx: &mut VisualTestContext, value: &str) -> gpui::Pixels {
+    cx.debug_bounds(Box::leak(format!("nav-icon-{value}").into_boxed_str()))
+        .expect("the icon is drawn")
+        .left()
+}
+
+fn label_bounds(cx: &mut VisualTestContext, value: &str) -> gpui::Bounds<gpui::Pixels> {
+    cx.debug_bounds(Box::leak(format!("nav-label-{value}").into_boxed_str()))
+        .expect("the label is drawn")
+}
+
 #[gpui::test]
 fn expanding_morphs_item_height_and_spacing(cx: &mut TestAppContext) {
     let (view, cx) = harness(cx, true);
@@ -387,7 +398,7 @@ fn expanding_morphs_item_height_and_spacing(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx);
-    cx.executor().advance_clock(Duration::from_millis(60));
+    cx.executor().advance_clock(Duration::from_millis(30));
     draw(cx);
     let mid_height = item_height(cx, "d0");
     assert!(
@@ -399,8 +410,32 @@ fn expanding_morphs_item_height_and_spacing(cx: &mut TestAppContext) {
         mid_gap < px(4.),
         "spacing morphs instead of jumping, got {mid_gap:?}"
     );
+    // The icon never drifts sideways: centered in the collapsed pill,
+    // pinned while the lane centers it, and 16dp-padded in the expanded
+    // one all put its left edge at 36dp.
+    assert_eq!(icon_left(cx, "d0"), px(36.));
+    // The label is still below the icon in the first half of the morph,
+    // sliding out to the right only once the progress passes halfway.
+    let mid_pill = pill(cx, "d0");
+    let mid_label = label_bounds(cx, "d0");
+    assert!(
+        mid_label.top() >= mid_pill.bottom(),
+        "label stays below the icon until halfway, got {mid_label:?} vs {mid_pill:?}"
+    );
+    cx.executor().advance_clock(Duration::from_millis(120));
+    draw(cx);
+    assert_eq!(icon_left(cx, "d0"), px(36.));
     settle(cx);
     assert_eq!(item_height(cx, "d0"), px(56.));
+    // Settled expanded: 20dp inset, 16dp pill padding, 24dp icon and the
+    // 8dp icon-to-label gap put the label at 68dp.
+    assert_eq!(label_bounds(cx, "d0").left(), px(68.));
+    let pill = pill(cx, "d0");
+    let label = label_bounds(cx, "d0");
+    assert!(
+        (label.center().y - pill.center().y).abs() <= px(1.),
+        "label ends centered with the pill, got {label:?} vs {pill:?}"
+    );
 }
 
 #[gpui::test]
