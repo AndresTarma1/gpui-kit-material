@@ -49,6 +49,7 @@ M3 roles and type. Each is opt-in: the M3 defaults do not change.
 | `NoticeKind::Warning`, `status_fact_chip` | Status surfaces on the kit's own warning and success roles |
 | `TintFamily`, `ListLeading::Tinted` | Seven harmonized hue families in 14 `ColorRole`s. M3's custom colors are the model; the design colors are the kit's |
 | `MaterialContextMenu` | A menu opened at the pointer, by Shift+F10 or the Menu key from its trigger, or from code. The menu is M3's; the right press and keys are platform conventions, not in a reference |
+| `ColorPicker` | Hue, chroma and tone strips with a live swatch, in HCT, on Base sliders. No reference specifies a color picker; opt-in only |
 
 ## Legend
 
@@ -87,6 +88,7 @@ M3 roles and type. Each is opt-in: the M3 defaults do not change.
 | Search | Y | Y | Y | `SearchField`, `SearchView` | Yes | 8 + 2 | attr | none | none found |
 | Date picker | Y | Y | Y | `DatePicker` | Yes | 10 + 2 | attr | none | none found |
 | Time picker | Y | Y | Y | `TimePicker` | Yes | 9 + 2 | code | none | The dial has no ripple by design: the Figma kit draws only its selector |
+| Color picker | - | - | - | `ColorPicker` | Yes | 6 + 3 | code | none | **Non-M3**: no reference specifies a color picker; added as an application-requested extension |
 
 ## Navigation
 

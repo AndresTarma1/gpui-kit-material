@@ -314,6 +314,14 @@ pub static CATALOG: &[Entry] = &[
         ),
         Some(&playgrounds::time_picker::PLAYGROUND),
     ),
+    component(
+        "color-picker",
+        "Color picker",
+        SelectionInput,
+        "Choose a color by hue, chroma and tone.",
+        spec("color-picker"),
+        Some(&playgrounds::color_picker::PLAYGROUND),
+    ),
     // Navigation
     component(
         "navigation-rail",

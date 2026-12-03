@@ -61,8 +61,9 @@ selection = ["progress"]
 inputs = []
 # MaterialMenu, MenuPopup, MaterialContextMenu, and ExposedDropdown when `inputs` is on too.
 menus = []
-# DatePicker, TimePicker.
-pickers = ["buttons", "dep:jiff", "inputs"]
+# DatePicker, TimePicker, ColorPicker. The picker needs HCT from the color
+# crate's dynamic module, like dynamic-color does.
+pickers = ["buttons", "dep:jiff", "inputs", "gpui-kit-material-color/dynamic"]
 # MaterialDialog, MaterialBottomSheet, MaterialSideSheet.
 dialogs = []
 # Avatar, MaterialCarousel, MaterialDivider, ListItem.

@@ -12,6 +12,7 @@ pub mod card;
 pub mod carousel;
 pub mod checkbox;
 pub mod chips;
+pub mod color_picker;
 pub mod date_picker;
 pub mod dialog;
 pub mod divider;

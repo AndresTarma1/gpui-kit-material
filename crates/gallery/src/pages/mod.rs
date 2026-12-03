@@ -12,6 +12,7 @@ pub mod carousel;
 pub mod checkboxes;
 pub mod chips;
 pub mod color;
+pub mod color_picker;
 pub mod date_time_pickers;
 pub mod dialogs;
 pub mod dividers;
@@ -63,6 +64,7 @@ page_views!(
     checkboxes::Page,
     chips::Page,
     date_time_pickers::Page,
+    color_picker::Page,
     dialogs::Page,
     dividers::Page,
     lists::Page,
@@ -97,6 +99,7 @@ pub static PAGES: &[PageEntry] = &[
     entry::<checkboxes::Page>(),
     entry::<chips::Page>(),
     entry::<date_time_pickers::Page>(),
+    entry::<color_picker::Page>(),
     entry::<dialogs::Page>(),
     entry::<dividers::Page>(),
     entry::<lists::Page>(),
@@ -141,6 +144,7 @@ mod tests {
                 "Checkboxes",
                 "Chips",
                 "Date & time pickers",
+                "Color picker",
                 "Dialogs",
                 "Dividers",
                 "Lists",

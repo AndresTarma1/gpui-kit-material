@@ -78,11 +78,17 @@ mod caption;
 #[cfg(feature = "containment")]
 mod carousel;
 #[cfg(feature = "pickers")]
+mod color_picker;
+#[cfg(feature = "pickers")]
 mod date_parts;
 #[cfg(feature = "pickers")]
 mod date_picker;
 #[cfg(feature = "pickers")]
 mod time_picker;
+#[cfg(feature = "pickers")]
+pub use color_picker::{
+    ColorChannel, ColorPicker, ColorPickerEvent, ColorPickerLabels, ColorPickerState,
+};
 #[cfg(feature = "pickers")]
 pub use date_parts::{
     CalendarDay, DAY_CELL, DayRange, PickerListItem, PickerMenuButton, YearChip, add_months,
