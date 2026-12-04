@@ -139,16 +139,17 @@ fn arrow_keys_step_the_focused_channel(cx: &mut TestAppContext) {
     });
     let state = view.read_with(cx, |h, _| h.0.clone());
     draw(cx);
-    // Red's tone (53.23) is off the step grid; arrows land on it.
-    assert!((state_value(&state, ColorChannel::Tone, cx) - 53.23).abs() < 0.01);
-    cx.update(|window, cx| {
-        state
-            .read(cx)
-            .focus(ColorChannel::Tone)
-            .clone()
-            .focus(window, cx);
-    });
+    // Clicking the tone strip focuses the slider and lands mid-strip;
+    // arrows then step from there, like any Material slider.
+    let strip = cx.debug_bounds("color-strip-tone").expect("tone strip");
+    cx.simulate_click(strip.center(), Modifiers::default());
+    draw(cx);
+    let landed = state_value(&state, ColorChannel::Tone, cx);
+    assert!(
+        (landed - 50.).abs() <= 2.,
+        "middle click lands mid-strip, got {landed}"
+    );
     cx.simulate_keystrokes("up up");
     draw(cx);
-    assert_eq!(state_value(&state, ColorChannel::Tone, cx), 55.);
+    assert_eq!(state_value(&state, ColorChannel::Tone, cx), landed + 2.);
 }

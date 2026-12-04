@@ -1,15 +1,16 @@
 //! An M3 Expressive-style color picker: HCT hue, chroma and tone strips with
-//! a live swatch, built on GPUI Base sliders.
+//! a live swatch, each strip a real Material slider.
 //!
 //! Reference: none. No Figma kit, md3.io or m3e reference specifies a color
 //! picker; this is an application-requested addition in the style of the
 //! pre-release Stepper, kept honest here and in COVERAGE.md. The color math
-//! is the ported material-color-utilities HCT in gpui-kit-material-color,
-//! and interaction, keyboard and accessibility come from Base sliders, the
-//! same way the Material slider builds on them.
-use super::InteractionPreview;
-use super::interaction::ButtonFocusRing;
+//! is the ported material-color-utilities HCT in gpui-kit-material-color.
+//! Each strip is a real [`MaterialSlider`](super::MaterialSlider) in XSmall
+//! (whose 16dp rail is the strip) with a caller gradient for a rail, so
+//! interaction, keyboard, focus, the value bubble and accessibility are the
+//! slider's own.
 use super::text::type_style;
+use super::{InteractionPreview, MaterialSlider, SliderSize};
 use crate::{
     color::{ColorRole, dynamic::Hct},
     theme::color,
@@ -20,9 +21,7 @@ use crate::{
     },
 };
 use gpui::{prelude::*, *};
-use gpui_base::slider::{
-    Slider, SliderEvent, SliderIndicator, SliderState, SliderTrack, SliderValue,
-};
+use gpui_base::slider::{SliderEvent, SliderState, SliderValue};
 use std::rc::Rc;
 
 type Format = Rc<dyn Fn(u32) -> SharedString>;
@@ -34,15 +33,10 @@ const TONE_MAX: f64 = 100.;
 /// The hue strip's fixed chroma and tone: vivid mid colors so every hue reads.
 const HUE_STRIP_CHROMA: f64 = 100.;
 const HUE_STRIP_TONE: f64 = 70.;
-/// Strip and thumb geometry, in design px. Rows stay 48dp tall for touch.
+/// Row geometry, in design px. Rows stay 48dp tall for touch; each strip is
+/// a real XSmall Material slider, whose 16dp rail is the strip.
 const ROW_H: f32 = 48.;
-const STRIP_HEIGHT: f32 = 16.;
-const THUMB: f32 = 24.;
 const SWATCH: f32 = 56.;
-/// Segment counts: one painted quad per step, rounded only at the ends.
-const HUE_STOPS: usize = 96;
-const CHROMA_STOPS: usize = 48;
-const TONE_STOPS: usize = 40;
 
 /// Every caller-supplied string of a color picker. The component holds none:
 /// channel names and the swatch label come from the caller, channel numbers
@@ -61,7 +55,7 @@ pub struct ColorPickerLabels {
     pub number: Format,
 }
 
-/// Which strip of the picker, for channel and focus access.
+/// Which strip of the picker, for channel access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorChannel {
     Hue,
@@ -105,7 +99,6 @@ pub struct ColorPickerState {
     labels: Rc<ColorPickerLabels>,
     current: u32,
     channels: [Entity<SliderState>; 3],
-    focus: [FocusHandle; 3],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -139,16 +132,10 @@ impl ColorPickerState {
         let hue = channel(0., HUE_MAX as f32, hct.hue() as f32);
         let chroma = channel(0., CHROMA_MAX as f32, hct.chroma() as f32);
         let tone = channel(0., TONE_MAX as f32, hct.tone() as f32);
-        let focus = [
-            cx.focus_handle().tab_stop(true),
-            cx.focus_handle().tab_stop(true),
-            cx.focus_handle().tab_stop(true),
-        ];
         let mut state = Self {
             labels: Rc::new(labels),
             current: snapped,
             channels: [hue, chroma, tone],
-            focus,
             _subscriptions: Vec::new(),
         };
         for channel in [&state.channels[0], &state.channels[1], &state.channels[2]] {
@@ -249,11 +236,6 @@ impl ColorPickerState {
         &self.channels[channel.index()]
     }
 
-    /// A channel strip's tab stop, for programmatic focus.
-    pub fn focus(&self, channel: ColorChannel) -> &FocusHandle {
-        &self.focus[channel.index()]
-    }
-
     /// `value` as `#RRGGBB`.
     pub fn hex(argb: u32) -> String {
         format!("#{:06X}", argb & 0x00FF_FFFF)
@@ -295,110 +277,34 @@ impl ColorPicker {
     }
 }
 
-fn strip_colors(kind: ColorChannel, h: f64, c: f64, t: f64, count: usize) -> Vec<Rgba> {
-    (0..count)
-        .map(|i| {
-            let v = (i as f64 + 0.5) / count as f64;
-            let argb = match kind {
-                ColorChannel::Hue => Hct::from_hct(v * 360., HUE_STRIP_CHROMA, HUE_STRIP_TONE),
-                ColorChannel::Chroma => Hct::from_hct(h, v * CHROMA_MAX, t),
-                ColorChannel::Tone => Hct::from_hct(h, c, v * TONE_MAX),
-            }
-            .argb();
-            rgba_of(argb)
-        })
-        .collect()
+/// The rail color of one strip at a range fraction: the hue wheel at
+/// fixed vivid chroma and tone, or the chroma and tone ramps through the
+/// picker's current color.
+fn rail_color(kind: ColorChannel, h: f64, c: f64, t: f64, fraction: f32) -> Rgba {
+    let f = fraction as f64;
+    let argb = match kind {
+        ColorChannel::Hue => Hct::from_hct(f * 360., HUE_STRIP_CHROMA, HUE_STRIP_TONE),
+        ColorChannel::Chroma => Hct::from_hct(h, f * CHROMA_MAX, t),
+        ColorChannel::Tone => Hct::from_hct(h, c, f * TONE_MAX),
+    }
+    .argb();
+    rgba_of(argb)
 }
 
+/// One HCT channel row: the caller's name and number around a real
+/// XSmall Material slider painting the channel's gradient as its rail.
+/// The slider owns interaction, focus, keyboard, the value bubble and
+/// accessibility; the gradient only colors its rail.
 #[allow(clippy::too_many_arguments)]
 fn channel_row(
     name: &'static str,
     bar: &Entity<SliderState>,
-    focus: FocusHandle,
     label: SharedString,
     value: SharedString,
-    colors: Vec<Rgba>,
-    fraction: f32,
-    live: bool,
+    gradient: impl Fn(f32) -> Rgba + 'static,
+    disabled: bool,
+    preview: Option<InteractionPreview>,
 ) -> AnyElement {
-    let paint = move |bounds: Bounds<Pixels>, window: &mut Window| {
-        let n = colors.len().max(1) as f32;
-        let w = f32::from(bounds.size.width) / n;
-        let h = f32::from(bounds.size.height);
-        for (i, ink) in colors.iter().enumerate() {
-            let x = f32::from(bounds.origin.x) + i as f32 * w;
-            let dot = i == 0 || i + 1 == colors.len();
-            let quad = fill(
-                Bounds::new(
-                    point(px(x), px(f32::from(bounds.origin.y))),
-                    size(px(w + 0.5), px(h)),
-                ),
-                *ink,
-            );
-            window.paint_quad(if dot {
-                quad.corner_radii(px(h / 2.))
-            } else {
-                quad
-            });
-        }
-    };
-    let thumb = div()
-        .absolute()
-        .top(rem((ROW_H - THUMB) / 2.))
-        .left(relative(fraction.clamp(0., 1.)))
-        .ml(rem(-THUMB / 2.))
-        .size(rem(THUMB))
-        .rounded_full()
-        .bg(Rgba {
-            r: 1.,
-            g: 1.,
-            b: 1.,
-            a: 1.,
-        })
-        .border(rem(2.))
-        .border_color(color(ColorRole::OUTLINE_VARIANT));
-    let thumb = ButtonFocusRing::new(thumb, focus.clone(), live, rem(THUMB / 2.));
-    // The indicator both places the thumb and reports the track geometry
-    // back to the state, without which dragging and clicking map to zero.
-    let indicator = SliderIndicator::new(bar)
-        .absolute()
-        .left_0()
-        .right_0()
-        .top_0()
-        .bottom_0()
-        .child(thumb);
-    let track = SliderTrack::new(bar)
-        .axis(Axis::Horizontal)
-        .disabled(!live)
-        .relative()
-        .size_full()
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| paint(bounds, window),
-            )
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(rem((ROW_H - STRIP_HEIGHT) / 2.))
-            .h(rem(STRIP_HEIGHT)),
-        )
-        .child(indicator);
-    let strip = div()
-        .flex_1()
-        .h_full()
-        .when(cfg!(test), |strip| {
-            strip.debug_selector(move || name.into())
-        })
-        .child(
-            Slider::new(bar)
-                .axis(Axis::Horizontal)
-                .accessibility_label(label.clone())
-                .track_focus(&focus)
-                .disabled(!live)
-                .size_full()
-                .child(track),
-        );
     div()
         .flex()
         .items_center()
@@ -410,9 +316,23 @@ fn channel_row(
                 .flex_shrink_0()
                 .text_color(color(ColorRole::ON_SURFACE_VARIANT))
                 .map(|d| type_style(d, TypeRole::LabelLarge))
-                .child(label),
+                .child(label.clone()),
         )
-        .child(strip)
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .when(cfg!(test), |strip| {
+                    strip.debug_selector(move || name.into())
+                })
+                .child(
+                    MaterialSlider::new(bar, label)
+                        .size(SliderSize::XSmall)
+                        .track_gradient(gradient)
+                        .disabled(disabled)
+                        .when_some(preview, |slider, state| slider.preview_state(state)),
+                ),
+        )
         .child(
             div()
                 .w(rem(48.))
@@ -441,8 +361,6 @@ impl RenderOnce for ColorPicker {
             s.channels[1].clone(),
             s.channels[2].clone(),
         ];
-        let focuses = [s.focus[0].clone(), s.focus[1].clone(), s.focus[2].clone()];
-        let maxes = [HUE_MAX as f32, CHROMA_MAX as f32, TONE_MAX as f32];
         let values = [h as u32, c as u32, t as u32];
         let names = [
             labels.hue.clone(),
@@ -450,28 +368,21 @@ impl RenderOnce for ColorPicker {
             labels.tone.clone(),
         ];
         let kinds = [ColorChannel::Hue, ColorChannel::Chroma, ColorChannel::Tone];
-        let counts = [HUE_STOPS, CHROMA_STOPS, TONE_STOPS];
         let mut rows = Vec::with_capacity(3);
         for i in 0..3 {
-            let colors = match kinds[i] {
-                ColorChannel::Hue => strip_colors(kinds[i], 0., 0., 0., counts[i]),
-                ColorChannel::Chroma => strip_colors(kinds[i], h, 0., t, counts[i]),
-                ColorChannel::Tone => strip_colors(kinds[i], h, c, 0., counts[i]),
-            };
-            let fraction = values[i] as f32 / maxes[i];
+            let kind = kinds[i];
             rows.push(channel_row(
-                match kinds[i] {
+                match kind {
                     ColorChannel::Hue => "color-strip-hue",
                     ColorChannel::Chroma => "color-strip-chroma",
                     ColorChannel::Tone => "color-strip-tone",
                 },
                 &states[i],
-                focuses[i].clone().tab_stop(live),
                 names[i].clone(),
                 (labels.number)(values[i]),
-                colors,
-                fraction,
-                live,
+                move |f| rail_color(kind, h, c, t, f),
+                self.disabled,
+                self.preview,
             ));
         }
         let swatch = div()

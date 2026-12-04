@@ -39,6 +39,7 @@ M3 roles and type. Each is opt-in: the M3 defaults do not change.
 | --- | --- |
 | `Stepper` | Numbered steps joined by hairlines, in the form of Material 2's horizontal stepper |
 | `SliderShape::Wavy` | A travelling wave on the active track, painted with the progress indicators' wave recipe. No reference specifies a wavy slider; opt-in only |
+| `MaterialSlider::track_gradient` | A caller-painted gradient rail (spectral, temperature) replacing the solid roles; the handle and behavior stay Material's. No reference specifies a gradient slider; opt-in only |
 | `TextFieldVariant::Hero` | A 72dp pill with a 2dp ring. No floating label; the label is the accessible name, required by `.hero()` |
 | `TextFieldShape::Rounded` | Medium corners on a filled or outlined field |
 | `ButtonTone::Neutral`, `Accent` | Other roles for a button's enabled, unselected colors. Disabled and selected keep M3's |
