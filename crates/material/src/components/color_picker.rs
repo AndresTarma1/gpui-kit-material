@@ -40,9 +40,9 @@ const STRIP_HEIGHT: f32 = 16.;
 const THUMB: f32 = 24.;
 const SWATCH: f32 = 56.;
 /// Segment counts: one painted quad per step, rounded only at the ends.
-const HUE_STOPS: usize = 72;
-const CHROMA_STOPS: usize = 24;
-const TONE_STOPS: usize = 20;
+const HUE_STOPS: usize = 96;
+const CHROMA_STOPS: usize = 48;
+const TONE_STOPS: usize = 40;
 
 /// Every caller-supplied string of a color picker. The component holds none:
 /// channel names and the swatch label come from the caller, channel numbers
@@ -484,6 +484,7 @@ impl RenderOnce for ColorPicker {
             .aria_label(labels.selected.clone());
         div()
             .id(self.id)
+            .w_full()
             .flex()
             .flex_col()
             .gap(rem(8.))

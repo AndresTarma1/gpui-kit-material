@@ -4,7 +4,12 @@
 //! Editing a strip writes the hex control back; editing the hex rebuilds
 //! the picker state. The gallery supplies the English strings; the
 //! component holds none.
+use super::super::shell::fit_preview;
 use super::prelude::*;
+
+/// The picker's width, in design px: the strips fill it, as the slider
+/// playground's track does.
+const PICKER_WIDTH: f32 = 360.;
 use std::rc::Rc;
 
 pub static PLAYGROUND: Playground = Playground {
@@ -127,10 +132,14 @@ fn preview(
         }
         state
     };
-    div()
+    // The strips fill the picker's width, so it needs a definite one:
+    // a fixed design width that scales down on narrow windows.
+    let picker = div()
         .debug_selector(|| "playground-color-picker".into())
+        .w(rem(PICKER_WIDTH))
         .child(ColorPicker::new("playground-color-picker", &state).disabled(disabled))
-        .into_any_element()
+        .into_any_element();
+    fit_preview(PICKER_WIDTH, picker, window)
 }
 
 fn code(config: &Config) -> String {

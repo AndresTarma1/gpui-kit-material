@@ -21,6 +21,11 @@ fn color_labels() -> ColorPickerLabels {
     }
 }
 
+/// The specimens' width, in design px: the strips fill the picker's
+/// width, so each specimen needs a definite one. Boards wrap narrower
+/// windows onto stacked groups.
+const PICKER_WIDTH: f32 = 320.;
+
 const PRESETS: [(u32, &str); 3] = [
     (0xFFFF0000, "Brand red"),
     (0xFF0000FF, "Evening blue"),
@@ -90,12 +95,20 @@ impl GalleryPage for Page {
                         .enumerate()
                         .flat_map(|(i, (enabled, disabled))| {
                             [
-                                ColorPicker::new(("color-enabled", i), enabled)
-                                    .preview_state(InteractionPreview::Enabled)
+                                div()
+                                    .w(rem(PICKER_WIDTH))
+                                    .child(
+                                        ColorPicker::new(("color-enabled", i), enabled)
+                                            .preview_state(InteractionPreview::Enabled),
+                                    )
                                     .into_any_element(),
-                                ColorPicker::new(("color-disabled", i), disabled)
-                                    .disabled(true)
-                                    .preview_state(InteractionPreview::Disabled)
+                                div()
+                                    .w(rem(PICKER_WIDTH))
+                                    .child(
+                                        ColorPicker::new(("color-disabled", i), disabled)
+                                            .disabled(true)
+                                            .preview_state(InteractionPreview::Disabled),
+                                    )
                                     .into_any_element(),
                             ]
                         }),
@@ -108,7 +121,11 @@ impl GalleryPage for Page {
             "Live color picker",
             spec::demo_row()
                 .items_start()
-                .child(ColorPicker::new("live-color-picker", &self.live))
+                .child(
+                    div()
+                        .w(rem(PICKER_WIDTH))
+                        .child(ColorPicker::new("live-color-picker", &self.live)),
+                )
                 .child(
                     accessible_text("color-result", hex)
                         .map(|text| spec::type_role(text, TypeRole::BodyLarge))
