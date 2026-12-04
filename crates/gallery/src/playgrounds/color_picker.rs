@@ -1,16 +1,18 @@
 //! Color picker playground: the extension's configuration (preset color,
 //! hex text, disabled) on the real `ColorPicker`.
 //!
-//! Editing a strip writes the hex control back; editing the hex rebuilds
-//! the picker state. The gallery supplies the English strings; the
-//! component holds none.
+//! Editing a strip, a swatch or the hex field writes the hex control back;
+//! editing the hex control rebuilds the picker state. The gallery supplies
+//! the English strings; the component holds none.
 use super::super::shell::fit_preview;
 use super::prelude::*;
-
-/// The picker's width, in design px: the strips fill it, as the slider
-/// playground's track does.
-const PICKER_WIDTH: f32 = 360.;
 use std::rc::Rc;
+
+/// The demo presets, like the application's palette.
+const DEMO_PALETTE: [u32; 9] = [
+    0xFF8E918F, 0xFF2196F3, 0xFF4CAF50, 0xFFFF0000, 0xFF9C27B0, 0xFF009688, 0xFFFF9800, 0xFF3F51B5,
+    0xFFE91E63,
+];
 
 pub static PLAYGROUND: Playground = Playground {
     scenarios: &[
@@ -70,17 +72,20 @@ pub static PLAYGROUND: Playground = Playground {
 fn labels() -> ColorPickerLabels {
     let s = SharedString::new_static;
     ColorPickerLabels {
-        hue: s("Hue"),
-        chroma: s("Chroma"),
-        tone: s("Tone"),
+        red: s("R"),
+        green: s("G"),
+        blue: s("B"),
         selected: s("Selected color"),
+        palette: s("Color palette"),
+        hexadecimal: s("Hexadecimal (#RRGGBB)"),
         number: Rc::new(|n| n.to_string().into()),
     }
 }
 
 /// A `#RRGGBB` text as opaque ARGB.
 fn parse_hex(text: &str) -> Option<u32> {
-    let hex = text.trim().strip_prefix('#')?;
+    let trimmed = text.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
     if hex.len() != 6 {
         return None;
     }
@@ -92,6 +97,10 @@ fn parse_hex(text: &str) -> Option<u32> {
 fn format_hex(argb: u32) -> SharedString {
     ColorPickerState::hex(argb).into()
 }
+
+/// The picker's width, in design px: the strips fill it, as the slider
+/// playground's track does.
+const PICKER_WIDTH: f32 = 360.;
 
 fn preview(
     config: &Config,
@@ -110,11 +119,12 @@ fn preview(
     let current = holder.read(cx).clone();
     let rebuild = preview.changed("color-build", (wanted, disabled)) || current.is_none();
     let state = if rebuild {
-        let state = cx.new(|cx| ColorPickerState::new(labels(), wanted, window, cx));
+        let state = cx.new(|cx| ColorPickerState::new(labels(), &DEMO_PALETTE, wanted, window, cx));
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         holder.update(cx, |holder, _| *holder = Some(state.clone()));
-        // Strip edits write the hex control back, through the borrowed
-        // preview state: the setter would re-enter it while it updates.
+        // Strip, swatch and hex edits write the hex control back, through
+        // the borrowed preview state: the setter would re-enter it while
+        // it updates.
         cx.subscribe_in(
             &state,
             window,
@@ -132,8 +142,8 @@ fn preview(
         }
         state
     };
-    // The strips fill the picker's width, so it needs a definite one:
-    // a fixed design width that scales down on narrow windows.
+    // The strips fill the picker's width, so it needs a definite one: a
+    // fixed design width that scales down on narrow windows.
     let picker = div()
         .debug_selector(|| "playground-color-picker".into())
         .w(rem(PICKER_WIDTH))
@@ -144,9 +154,10 @@ fn preview(
 
 fn code(config: &Config) -> String {
     let argb = parse_hex(&config.text("color")).unwrap_or(0xFF6750A4);
-    let labels = "ColorPickerLabels {\n    hue: \"Hue\".into(),\n    chroma: \"Chroma\".into(),\n    tone: \"Tone\".into(),\n    selected: \"Selected color\".into(),\n    ..color_picker_labels()\n}";
+    let labels = "ColorPickerLabels {\n    red: \"R\".into(),\n    green: \"G\".into(),\n    blue: \"B\".into(),\n    selected: \"Selected color\".into(),\n    palette: \"Color palette\".into(),\n    hexadecimal: \"Hexadecimal (#RRGGBB)\".into(),\n    ..color_picker_labels()\n}";
+    let palette = "[\n    0xFF8E918F, 0xFF2196F3, 0xFF4CAF50,\n    0xFFFF0000, 0xFF9C27B0, 0xFF009688,\n    0xFFFF9800, 0xFF3F51B5, 0xFFE91E63,\n]";
     let state = chain(
-        format!("ColorPickerState::new(labels, 0x{argb:08X}, window, cx)"),
+        format!("ColorPickerState::new(labels, &{palette}, 0x{argb:08X}, window, cx)"),
         [],
     );
     let picker = chain(
@@ -170,7 +181,8 @@ mod tests {
     fn hex_parses_six_digits_and_formats_uppercase() {
         assert_eq!(parse_hex("#FF0000"), Some(0xFFFF0000));
         assert_eq!(parse_hex("#00ff00"), Some(0xFF00FF00));
-        assert_eq!(parse_hex("0000FF"), None);
+        assert_eq!(parse_hex("0000FF"), Some(0xFF0000FF));
+        assert_eq!(parse_hex("FFF"), None);
         assert_eq!(parse_hex("#FFF"), None);
         assert_eq!(format_hex(0xFFFF0000), "#FF0000");
     }
@@ -181,19 +193,11 @@ mod tests {
         every_scenario_renders(&state, cx, "playground-color-picker");
         cx.update(|window, cx| state.update(cx, |state, cx| state.reset(window, cx)));
         settle(cx);
-        // Clicking the middle of the hue strip recolors the picker away
-        // from red, and the hex control follows.
+        // Clicking the middle of the red strip halves it, and the hex
+        // control follows.
         scenario(&state, cx, "Brand red");
-        let picker = rect(cx, "playground-color-picker");
-        // The header (a 56dp swatch) plus one gap, then the middle of the
-        // 48dp hue row: 88 of 224 design px down from the picker's top.
-        // (The strips carry no test selector: the library builds without
-        // cfg(test) under the gallery, so inner bounds stay internal.)
-        let at = point(
-            picker.center().x,
-            picker.top() + picker.size.height * (88. / 224.),
-        );
-        cx.simulate_click(at, Modifiers::none());
+        let strip = rect(cx, "color-strip-red");
+        cx.simulate_click(strip.center(), Modifiers::none());
         settle(cx);
         let hex = config(&state, cx).text("color");
         assert!(hex.starts_with('#'), "{hex}");
@@ -206,6 +210,7 @@ mod tests {
         let code = super::code(&config);
         assert!(code.contains("ColorPickerState::new("), "{code}");
         assert!(code.contains("ColorPicker::new("), "{code}");
+        assert!(code.contains("red: \"R\".into()"), "{code}");
         assert!(!code.contains(".disabled(true)"));
         config.set("disabled", Value::Bool(true));
         assert!(super::code(&config).contains(".disabled(true)"));

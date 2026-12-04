@@ -235,12 +235,12 @@ pub struct MaterialSlider {
     wave: Option<(f32, f32)>,
     /// Time for one wavelength to travel.
     wave_period: Option<Duration>,
-    /// A caller-painted rail: `sample` colors the track at each fraction
-    /// of the range, replacing the solid active/inactive roles and the wave
-    /// with one continuous rail. The handle, value indicator, focus ring,
-    /// keyboard and pointer behavior stay Material's; the gradient keeps
-    /// its colors in every state, so dim a disabled control as usual.
-    track_gradient: Option<TrackGradient>,
+    /// A caller-painted rail: the active and inactive colors replace the
+    /// accent roles, for a solid channel or temperature rail no role pair
+    /// can draw. Stops, the wave, the handle and everything else stay
+    /// Material's; disabled sliders keep the standard disabled dressing,
+    /// which ignores every accent.
+    track_colors: Option<(Rgba, Rgba)>,
 }
 
 impl MaterialSlider {
@@ -265,7 +265,7 @@ impl MaterialSlider {
             track_thickness: None,
             wave: None,
             wave_period: None,
-            track_gradient: None,
+            track_colors: None,
         }
     }
 
@@ -313,13 +313,12 @@ impl MaterialSlider {
         self.wave_period = Some(period);
         self
     }
-    /// Paint the rail with a caller gradient instead of the solid
-    /// active/inactive roles: `sample` colors the track at each fraction of
-    /// the range, from its start (0) to its end (1). A spectral or
-    /// temperature rail, which no role pair can draw; the rail keeps the
-    /// handle gaps, the handle and everything else stay Material's.
-    pub fn track_gradient(mut self, sample: impl Fn(f32) -> Rgba + 'static) -> Self {
-        self.track_gradient = Some(TrackGradient(std::rc::Rc::new(sample)));
+    /// Paint the rail in caller colors instead of the accent roles:
+    /// `active` rails the value side, `inactive` the rest. A solid channel
+    /// or temperature rail, which no role pair can draw; stops, the wave,
+    /// the handle and everything else stay Material's.
+    pub fn track_colors(mut self, active: Rgba, inactive: Rgba) -> Self {
+        self.track_colors = Some((active, inactive));
         self
     }
     pub fn size(mut self, size: SliderSize) -> Self {
@@ -382,17 +381,6 @@ fn slider_geometry(appearance: SliderAppearance) -> (f32, f32, f32) {
     }
 }
 
-/// A caller-painted rail: the track color at each fraction of the range.
-/// Kept in an `Rc` so the painted track snapshot stays `Clone`.
-#[derive(Clone)]
-struct TrackGradient(std::rc::Rc<dyn Fn(f32) -> Rgba>);
-
-impl std::fmt::Debug for TrackGradient {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("TrackGradient(..)")
-    }
-}
-
 /// The colors of a slider in one state. Disabled colors follow the kit's
 /// tokens through [`state`], composited rather than pre-mixed (the policy
 /// documented on the switch): disabled content is its role at
@@ -428,6 +416,23 @@ fn slider_paint(disabled: bool, accent: SliderColor) -> SliderPaint {
             on_active: color(on_active),
             on_inactive: color(on_inactive),
         }
+    }
+}
+
+/// The rail's paint with a caller rail: the custom active/inactive when
+/// set on an enabled slider, else the roles' paint untouched (whose
+/// disabled dressing ignores every accent).
+fn rail_colors(disabled: bool, custom: Option<(Rgba, Rgba)>, paint: SliderPaint) -> SliderPaint {
+    if disabled {
+        return paint;
+    }
+    match custom {
+        Some((active, inactive)) => SliderPaint {
+            active,
+            inactive,
+            ..paint
+        },
+        None => paint,
     }
 }
 
@@ -589,8 +594,6 @@ struct TrackPaint {
     inactive_thickness: f32,
     /// Pixels per design px.
     scale: f32,
-    /// A caller gradient replacing the solid rail dressing, if set.
-    gradient: Option<TrackGradient>,
 }
 
 /// The travelling wave over one active span `[start, end]` (design px along
@@ -645,99 +648,7 @@ fn paint_wave(
     dot(window, points[steps], t * s, ink);
 }
 
-/// The rail's gradient quads: each handle-gap segment split into ~2dp
-/// steps, carrying the range fraction at each step's middle. Sampling by
-/// absolute fraction keeps the spectrum continuous across the gaps.
-fn gradient_steps(
-    length: f32,
-    handle: f32,
-    handles: &[f32],
-    centered: bool,
-) -> Vec<(f32, f32, f32)> {
-    let mut steps = Vec::new();
-    for segment in track_segments(length, handle, handles, centered) {
-        let span = segment.end - segment.start;
-        let count = (span / 2.).ceil().max(1.) as usize;
-        for i in 0..count {
-            let a = segment.start + span * i as f32 / count as f32;
-            let b = segment.start + span * (i + 1) as f32 / count as f32;
-            steps.push((a, b, (a + b) / 2. / length.max(1.)));
-        }
-    }
-    steps
-}
-
-/// Paint the rail with the caller's gradient instead of the solid
-/// segments, wave and stops: one quad per step, rounded only at the
-/// rail's outer ends. The handle still splits the rail with its gaps.
-fn paint_gradient_rail(
-    bounds: Bounds<Pixels>,
-    track: &TrackPaint,
-    gradient: &TrackGradient,
-    window: &mut Window,
-) {
-    let s = track.scale;
-    let horizontal = track.axis == Axis::Horizontal;
-    let length = f32::from(if horizontal {
-        bounds.size.width
-    } else {
-        bounds.size.height
-    }) / s;
-    let thickness = track.active_thickness.max(track.inactive_thickness).max(0.);
-    // A main-axis span and a cross-axis centered band, in window px.
-    let rect = |start: f32, end: f32| {
-        let (a, b) = (start * s, end * s);
-        if horizontal {
-            Bounds::new(
-                point(
-                    bounds.origin.x + px(a),
-                    bounds.center().y - px(thickness * s / 2.),
-                ),
-                size(px(b - a + 0.5), px(thickness * s)),
-            )
-        } else {
-            Bounds::new(
-                point(
-                    bounds.center().x - px(thickness * s / 2.),
-                    bounds.bottom() - px(b),
-                ),
-                size(px(thickness * s), px(b - a + 0.5)),
-            )
-        }
-    };
-    let steps = gradient_steps(length, track.handle, &track.handles, track.centered);
-    let radius = px(track.metrics.corner.min(thickness / 2.) * s);
-    let square = px(0.);
-    let last = steps.len().saturating_sub(1);
-    for (index, (start, end, fraction)) in steps.iter().enumerate() {
-        let ink = gradient.0(fraction.clamp(0., 1.));
-        let mut quad = fill(rect(*start, *end), ink);
-        // The rail's outer ends are round; the steps meet square, as the
-        // solid segments do at the handle gaps.
-        if horizontal {
-            quad = quad.corner_radii(Corners {
-                top_left: if index == 0 { radius } else { square },
-                bottom_left: if index == 0 { radius } else { square },
-                top_right: if index == last { radius } else { square },
-                bottom_right: if index == last { radius } else { square },
-            });
-        } else {
-            quad = quad.corner_radii(Corners {
-                bottom_left: if index == 0 { radius } else { square },
-                bottom_right: if index == 0 { radius } else { square },
-                top_left: if index == last { radius } else { square },
-                top_right: if index == last { radius } else { square },
-            });
-        }
-        window.paint_quad(quad);
-    }
-}
-
 fn paint_track(bounds: Bounds<Pixels>, track: &TrackPaint, window: &mut Window) {
-    if let Some(gradient) = &track.gradient {
-        paint_gradient_rail(bounds, track, gradient, window);
-        return;
-    }
     let s = track.scale;
     let horizontal = track.axis == Axis::Horizontal;
     let length = f32::from(if horizontal {
@@ -990,7 +901,11 @@ impl RenderOnce for MaterialSlider {
             )
             .clamp(0., 1.)
         };
-        let paint = slider_paint(disabled, self.color);
+        let paint = rail_colors(
+            disabled,
+            self.track_colors,
+            slider_paint(disabled, self.color),
+        );
         // A handle's state layer: on-primary over the Expressive handle,
         // primary around the classic one.
         let layer = |i: usize| {
@@ -1232,7 +1147,6 @@ impl RenderOnce for MaterialSlider {
                 active_thickness,
                 inactive_thickness,
                 scale,
-                gradient: self.track_gradient.clone(),
             };
             // The icon sits inside the active track's leading end, or past the
             // handle on the inactive track when the active part is too short.
@@ -1661,60 +1575,48 @@ mod tests {
     }
 
     #[test]
-
-    fn gradient_steps_sample_the_rail_by_absolute_fraction() {
-        // A 200dp rail with the handle at 75%: ~2dp steps tile every
-
-        // handle-gap segment, fractions running 0 to 1 by position.
-
-        let steps = gradient_steps(200., 4., &[0.75], false);
-
-        assert!(!steps.is_empty());
-
-        let (first, last) = (steps[0], steps[steps.len() - 1]);
-
-        assert_eq!((first.0, last.1), (0., 200.));
-
-        assert!((first.2 - 0.).abs() < 0.01 && (last.2 - 1.).abs() < 0.01);
-
-        assert!(steps.windows(2).all(|pair| pair[0].2 < pair[1].2));
-
-        // No step straddles a handle gap: each sits in one segment.
-
-        let segments = track_segments(200., 4., &[0.75], false);
-
-        assert!(steps.iter().all(|(a, b, _)| {
-            segments
-                .iter()
-                .any(|segment| *a >= segment.start && *b <= segment.end)
-        }));
+    fn caller_rail_colors_replace_the_roles_when_enabled() {
+        let red = Rgba {
+            r: 1.,
+            g: 0.,
+            b: 0.,
+            a: 1.,
+        };
+        let dark = Rgba {
+            r: 0.,
+            g: 0.,
+            b: 0.,
+            a: 1.,
+        };
+        let roles = slider_paint(false, SliderColor::Primary);
+        let custom = rail_colors(false, Some((red, dark)), roles);
+        assert_eq!((custom.active, custom.inactive), (red, dark));
+        assert_eq!(custom.handle, roles.handle, "the handle stays Material's");
+        assert_eq!(rail_colors(false, None, roles), roles);
+        let disabled = slider_paint(true, SliderColor::Primary);
+        assert_eq!(
+            rail_colors(true, Some((red, dark)), disabled),
+            disabled,
+            "disabled ignores every accent"
+        );
     }
 
     #[gpui::test]
-
-    fn a_gradient_slider_keeps_material_interaction(cx: &mut TestAppContext) {
+    fn a_custom_rail_slider_keeps_material_interaction(cx: &mut TestAppContext) {
+        const RED: Rgba = Rgba {
+            r: 1.,
+            g: 0.,
+            b: 0.,
+            a: 1.,
+        };
         let (state, cx) = configured(cx, SliderState::new().max(100.).default_value(30.), |s| {
-            s.size(SliderSize::XSmall).track_gradient(|f| Rgba {
-                r: f,
-
-                g: 0.,
-
-                b: 1. - f,
-
-                a: 1.,
-            })
+            s.size(SliderSize::XSmall).track_colors(RED, RED)
         });
-
         // Tab reaches the slider and arrows step the value, as usual.
-
         cx.update(|window, cx| window.focus_next(cx));
-
         cx.simulate_keystrokes("right right");
-
         assert_eq!(state.read_with(cx, |s, _| s.value().end()), 32.);
-
         // Clicking the rail's end still moves the value there.
-
         let end = cx.update(|window, _| {
             gpui_base::test_support::snapshots(window)
                 .into_iter()
@@ -1722,11 +1624,8 @@ mod tests {
                 .map(|s| point(s.bounds().right() - px(2.), s.bounds().center().y))
                 .expect("the slider node")
         });
-
         cx.simulate_click(end, Modifiers::default());
-
         draw(cx);
-
         assert!(state.read_with(cx, |s, _| s.value().end()) > 90.);
     }
 

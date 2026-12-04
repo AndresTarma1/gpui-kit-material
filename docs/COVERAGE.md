@@ -39,7 +39,7 @@ M3 roles and type. Each is opt-in: the M3 defaults do not change.
 | --- | --- |
 | `Stepper` | Numbered steps joined by hairlines, in the form of Material 2's horizontal stepper |
 | `SliderShape::Wavy` | A travelling wave on the active track, painted with the progress indicators' wave recipe. No reference specifies a wavy slider; opt-in only |
-| `MaterialSlider::track_gradient` | A caller-painted gradient rail (spectral, temperature) replacing the solid roles; the handle and behavior stay Material's. No reference specifies a gradient slider; opt-in only |
+| `MaterialSlider::track_colors` | A caller-painted solid rail replacing the accent roles (a channel or temperature rail); stops, the wave, the handle and everything else stay Material's. Disabled keeps the standard dressing |
 | `TextFieldVariant::Hero` | A 72dp pill with a 2dp ring. No floating label; the label is the accessible name, required by `.hero()` |
 | `TextFieldShape::Rounded` | Medium corners on a filled or outlined field |
 | `ButtonTone::Neutral`, `Accent` | Other roles for a button's enabled, unselected colors. Disabled and selected keep M3's |
@@ -89,7 +89,7 @@ M3 roles and type. Each is opt-in: the M3 defaults do not change.
 | Search | Y | Y | Y | `SearchField`, `SearchView` | Yes | 8 + 2 | attr | none | none found |
 | Date picker | Y | Y | Y | `DatePicker` | Yes | 10 + 2 | attr | none | none found |
 | Time picker | Y | Y | Y | `TimePicker` | Yes | 9 + 2 | code | none | The dial has no ripple by design: the Figma kit draws only its selector |
-| Color picker | - | - | - | `ColorPicker` | Yes | 6 + 3 | code | none | **Non-M3**: no reference specifies a color picker; added as an application-requested extension |
+| Color picker | - | - | - | `ColorPicker` | Yes | 8 + 3 | code | none | **Non-M3**: no reference specifies a color picker; added as an application-requested extension |
 
 ## Navigation
 

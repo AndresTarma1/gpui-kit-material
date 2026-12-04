@@ -1,104 +1,144 @@
-//! An M3 Expressive-style color picker: HCT hue, chroma and tone strips with
-//! a live swatch, each strip a real Material slider.
+//! An M3 Expressive-style color picker: a preview bar, an optional preset
+//! palette, RGB channel sliders and a hex field, following the
+//! application's "Custom color" dialog.
 //!
 //! Reference: none. No Figma kit, md3.io or m3e reference specifies a color
 //! picker; this is an application-requested addition in the style of the
-//! pre-release Stepper, kept honest here and in COVERAGE.md. The color math
-//! is the ported material-color-utilities HCT in gpui-kit-material-color.
-//! Each strip is a real [`MaterialSlider`](super::MaterialSlider) in XSmall
-//! (whose 16dp rail is the strip) with a caller gradient for a rail, so
-//! interaction, keyboard, focus, the value bubble and accessibility are the
-//! slider's own.
+//! pre-release Stepper, kept honest here and in COVERAGE.md. Each channel
+//! is a real [`MaterialSlider`](super::MaterialSlider) in XSmall with a
+//! solid caller rail, so interaction, keyboard, focus, the value bubble
+//! and accessibility are the slider's own.
+use super::interaction::ButtonFocusRing;
 use super::text::type_style;
-use super::{InteractionPreview, MaterialSlider, SliderSize};
+use super::{InteractionPreview, MaterialSlider, SliderSize, TextField};
 use crate::{
-    color::{ColorRole, dynamic::Hct},
+    color::ColorRole,
     theme::color,
     tokens::{
-        shape::RADIUS_MEDIUM,
+        shape::RADIUS_LARGE,
         state,
         typography::{TypeRole, rem},
     },
 };
 use gpui::{prelude::*, *};
+use gpui_base::Button;
+use gpui_base::input::{InputContent, InputEvent, InputState};
 use gpui_base::slider::{SliderEvent, SliderState, SliderValue};
 use std::rc::Rc;
 
 type Format = Rc<dyn Fn(u32) -> SharedString>;
 
-/// Hue degrees, chroma and tone bounds, in the units the sliders use.
-const HUE_MAX: f64 = 360.;
-const CHROMA_MAX: f64 = 120.;
-const TONE_MAX: f64 = 100.;
-/// The hue strip's fixed chroma and tone: vivid mid colors so every hue reads.
-const HUE_STRIP_CHROMA: f64 = 100.;
-const HUE_STRIP_TONE: f64 = 70.;
+/// Channel bounds in the sliders' units: one byte per channel.
+const CHANNEL_MAX: f32 = 255.;
 /// Row geometry, in design px. Rows stay 48dp tall for touch; each strip is
 /// a real XSmall Material slider, whose 16dp rail is the strip.
 const ROW_H: f32 = 48.;
-const SWATCH: f32 = 56.;
+/// The preview bar and the palette swatches, in design px.
+const PREVIEW_H: f32 = 64.;
+const SWATCH: f32 = 40.;
 
 /// Every caller-supplied string of a color picker. The component holds none:
-/// channel names and the swatch label come from the caller, channel numbers
-/// through `number`; the hex readout is always `#RRGGBB`.
+/// channel names, the palette section and the hex field come from the
+/// caller, channel numbers through `number`; the hex readout is always
+/// `#RRGGBB`.
 #[derive(Clone)]
 pub struct ColorPickerLabels {
-    /// Accessible name of the hue strip, e.g. "Hue".
-    pub hue: SharedString,
-    /// Accessible name of the chroma strip, e.g. "Chroma".
-    pub chroma: SharedString,
-    /// Accessible name of the tone strip, e.g. "Tone".
-    pub tone: SharedString,
-    /// Accessible name of the selected-color swatch.
+    /// Accessible name of the red channel, e.g. "R".
+    pub red: SharedString,
+    /// Accessible name of the green channel, e.g. "G".
+    pub green: SharedString,
+    /// Accessible name of the blue channel, e.g. "B".
+    pub blue: SharedString,
+    /// Accessible name of the preview bar showing the picked color.
     pub selected: SharedString,
-    /// A channel value ("214", "48").
+    /// The palette section's label, e.g. "Color palette".
+    pub palette: SharedString,
+    /// The hex field's label, e.g. "Hexadecimal (#RRGGBB)".
+    pub hexadecimal: SharedString,
+    /// A channel value ("255", "0").
     pub number: Format,
 }
 
-/// Which strip of the picker, for channel access.
+/// Which channel of the picker, for channel access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorChannel {
-    Hue,
-    Chroma,
-    Tone,
+    Red,
+    Green,
+    Blue,
 }
 
 impl ColorChannel {
     fn index(self) -> usize {
         match self {
-            ColorChannel::Hue => 0,
-            ColorChannel::Chroma => 1,
-            ColorChannel::Tone => 2,
+            ColorChannel::Red => 0,
+            ColorChannel::Green => 1,
+            ColorChannel::Blue => 2,
         }
     }
 }
 
+/// The red, green and blue bytes of an opaque ARGB color.
+fn rgb_of(argb: u32) -> (u8, u8, u8) {
+    (
+        ((argb >> 16) & 0xFF) as u8,
+        ((argb >> 8) & 0xFF) as u8,
+        (argb & 0xFF) as u8,
+    )
+}
+
+/// Opaque ARGB from red, green and blue bytes.
+fn argb_of((r, g, b): (u8, u8, u8)) -> u32 {
+    0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32
+}
+
 /// A 32-bit color as an opaque sRGB quad.
 fn rgba_of(argb: u32) -> Rgba {
+    let (r, g, b) = rgb_of(argb);
     Rgba {
-        r: ((argb >> 16) & 0xFF) as f32 / 255.,
-        g: ((argb >> 8) & 0xFF) as f32 / 255.,
-        b: (argb & 0xFF) as f32 / 255.,
+        r: f32::from(r) / 255.,
+        g: f32::from(g) / 255.,
+        b: f32::from(b) / 255.,
         a: 1.,
     }
 }
 
-/// Clamp and wrap raw HCT into the sliders' ranges.
-fn sanitize(hue: f64, chroma: f64, tone: f64) -> (f64, f64, f64) {
-    (
-        hue.rem_euclid(360.),
-        chroma.clamp(0., CHROMA_MAX),
-        tone.clamp(0., TONE_MAX),
-    )
+/// `value` as `#RRGGBB`.
+fn hex_of(argb: u32) -> String {
+    format!("#{:06X}", argb & 0x00FF_FFFF)
 }
 
-/// A color picker's state: three Base slider states (the interaction source
-/// of truth) plus the last emitted ARGB. Create it with `cx.new` and hand it
-/// to [`ColorPicker`].
+/// White or black text over the preview bar, by relative luminance.
+fn preview_ink(argb: u32) -> Rgba {
+    let byte = |shift: u32| ((argb >> shift) & 0xFF) as f32 / 255.;
+    let luminance = 0.299 * byte(16) + 0.587 * byte(8) + 0.114 * byte(0);
+    if luminance > 0.5 {
+        Rgba {
+            r: 0.,
+            g: 0.,
+            b: 0.,
+            a: 1.,
+        }
+    } else {
+        Rgba {
+            r: 1.,
+            g: 1.,
+            b: 1.,
+            a: 1.,
+        }
+    }
+}
+
+/// A color picker's state: three channel slider states and a hex field (the
+/// interaction sources of truth), the preset palette, and the last emitted
+/// ARGB. Create it with `cx.new` and hand it to [`ColorPicker`].
 pub struct ColorPickerState {
     labels: Rc<ColorPickerLabels>,
+    initial: u32,
     current: u32,
     channels: [Entity<SliderState>; 3],
+    hex: Entity<InputState>,
+    palette: Vec<u32>,
+    swatches: Vec<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -111,109 +151,111 @@ pub enum ColorPickerEvent {
 impl EventEmitter<ColorPickerEvent> for ColorPickerState {}
 
 impl ColorPickerState {
-    /// A picker starting at `argb`, with caller-owned strings in `labels`.
+    /// A picker starting at `argb`, with caller-owned strings in `labels`
+    /// and preset colors in `palette` (empty hides the palette section).
     pub fn new(
         labels: ColorPickerLabels,
+        palette: &[u32],
         argb: u32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let snapped = Self::argb_of(argb);
-        let hct = Hct::from_argb(snapped);
-        let mut channel = |min: f32, max: f32, value: f32| {
+        let (r, g, b) = rgb_of(argb);
+        let hex = cx.new(|cx| InputState::new(window, cx).default_value(hex_of(argb)));
+        let mut channel = |value: u8| {
             cx.new(|_| {
                 SliderState::new()
-                    .min(min)
-                    .max(max)
+                    .min(0.)
+                    .max(CHANNEL_MAX)
                     .step(1.)
-                    .default_value(SliderValue::from(value))
+                    .default_value(SliderValue::from(f32::from(value)))
             })
         };
-        let hue = channel(0., HUE_MAX as f32, hct.hue() as f32);
-        let chroma = channel(0., CHROMA_MAX as f32, hct.chroma() as f32);
-        let tone = channel(0., TONE_MAX as f32, hct.tone() as f32);
         let mut state = Self {
             labels: Rc::new(labels),
-            current: snapped,
-            channels: [hue, chroma, tone],
+            initial: argb,
+            current: argb,
+            channels: [channel(r), channel(g), channel(b)],
+            hex,
+            palette: palette.to_vec(),
+            swatches: palette.iter().map(|_| cx.focus_handle()).collect(),
             _subscriptions: Vec::new(),
         };
         for channel in [&state.channels[0], &state.channels[1], &state.channels[2]] {
-            let subscription =
-                cx.subscribe_in(channel, window, |this, _, event: &SliderEvent, _, cx| {
+            let subscription = cx.subscribe_in(
+                channel,
+                window,
+                |this, _, event: &SliderEvent, window, cx| {
                     if matches!(event, SliderEvent::Change(_) | SliderEvent::Release(_)) {
-                        this.sync(cx);
+                        this.sync(window, cx);
                     }
-                });
+                },
+            );
             state._subscriptions.push(subscription);
         }
+        let hex_field = state.hex.clone();
+        let hex_subscription = cx.subscribe_in(
+            &hex_field,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = this.hex.read(cx).value();
+                    this.apply_hex(text.as_ref(), window, cx);
+                }
+            },
+        );
+        state._subscriptions.push(hex_subscription);
         state
     }
 
-    /// Snap any ARGB through HCT and back. Every real color is in gamut, so
-    /// this only normalizes the representation.
-    fn argb_of(argb: u32) -> u32 {
-        let hct = Hct::from_argb(argb);
-        let (h, c, t) = sanitize(hct.hue(), hct.chroma(), hct.tone());
-        Hct::from_hct(h, c, t).argb()
-    }
-
-    /// Recompute the color from the channels, emitting only on change.
-    fn sync(&mut self, cx: &mut Context<Self>) {
+    /// Recompute the color from the channels, emitting only on change and
+    /// keeping the hex field on the normalized value.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let next = self.computed(cx);
         if next != self.current {
             self.current = next;
+            self.hex.update(cx, |field, cx| {
+                field.set_value(InputContent::new(hex_of(next)), window, cx)
+            });
             cx.emit(ColorPickerEvent::Change(next));
             cx.notify();
         }
     }
 
     fn computed(&self, cx: &App) -> u32 {
-        let h = f64::from(self.channels[0].read(cx).value().start());
-        let c = f64::from(self.channels[1].read(cx).value().start());
-        let t = f64::from(self.channels[2].read(cx).value().start());
-        let (h, c, t) = sanitize(h, c, t);
-        Hct::from_hct(h, c, t).argb()
+        let byte = |channel: &Entity<SliderState>| {
+            channel.read(cx).value().start().clamp(0., CHANNEL_MAX) as u8
+        };
+        argb_of((
+            byte(&self.channels[0]),
+            byte(&self.channels[1]),
+            byte(&self.channels[2]),
+        ))
     }
 
-    /// Choose `argb`, moving every channel to match it.
+    /// Choose `argb`, moving every channel and the hex field to match it.
     pub fn set_argb(&mut self, argb: u32, window: &mut Window, cx: &mut Context<Self>) {
-        let hct = Hct::from_argb(argb);
-        self.apply(hct.hue(), hct.chroma(), hct.tone(), window, cx);
+        let (r, g, b) = rgb_of(argb);
+        for (channel, byte) in self.channels.iter().zip([r, g, b]) {
+            channel.update(cx, |s, cx| {
+                s.set_value(SliderValue::from(f32::from(byte)), window, cx)
+            });
+        }
+        self.sync(window, cx);
     }
 
-    /// Choose an HCT color: hue wraps around 360, chroma and tone clamp to
-    /// their slider ranges.
-    pub fn set_hct(
-        &mut self,
-        hue: f64,
-        chroma: f64,
-        tone: f64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.apply(hue, chroma, tone, window, cx);
+    /// Apply typed hex: a valid `#RRGGBB` picks its color, anything else
+    /// keeps the field as a draft.
+    fn apply_hex(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(argb) = parse_hex(text) {
+            self.set_argb(argb, window, cx);
+        }
     }
 
-    fn apply(
-        &mut self,
-        hue: f64,
-        chroma: f64,
-        tone: f64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (h, c, t) = sanitize(hue, chroma, tone);
-        self.channels[0].update(cx, |s, cx| {
-            s.set_value(SliderValue::from(h as f32), window, cx)
-        });
-        self.channels[1].update(cx, |s, cx| {
-            s.set_value(SliderValue::from(c as f32), window, cx)
-        });
-        self.channels[2].update(cx, |s, cx| {
-            s.set_value(SliderValue::from(t as f32), window, cx)
-        });
-        self.sync(cx);
+    /// Back to the color the picker started with, emitting if it changed.
+    pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let initial = self.initial;
+        self.set_argb(initial, window, cx);
     }
 
     /// The picked color as opaque ARGB.
@@ -221,14 +263,14 @@ impl ColorPickerState {
         self.current
     }
 
-    /// The picked color as (hue, chroma, tone).
-    pub fn hct(&self) -> (f64, f64, f64) {
-        let hct = Hct::from_argb(self.current);
-        (hct.hue(), hct.chroma(), hct.tone())
+    /// The picked color as red, green and blue bytes.
+    pub fn rgb(&self) -> (u8, u8, u8) {
+        rgb_of(self.current)
     }
 
-    pub fn labels(&self) -> &ColorPickerLabels {
-        &self.labels
+    /// The picked color as `#RRGGBB`.
+    pub fn hex(argb: u32) -> String {
+        hex_of(argb)
     }
 
     /// A channel's slider state, for reading values in tests and galleries.
@@ -236,14 +278,140 @@ impl ColorPickerState {
         &self.channels[channel.index()]
     }
 
-    /// `value` as `#RRGGBB`.
-    pub fn hex(argb: u32) -> String {
-        format!("#{:06X}", argb & 0x00FF_FFFF)
+    /// The hex field's input state, for reading and driving it in tests.
+    pub fn hex_input(&self) -> &Entity<InputState> {
+        &self.hex
     }
 }
 
-/// A color picker: a swatch with its hex value over hue, chroma and tone
-/// strips. Controlled: the caller owns the [`ColorPickerState`]; edits emit
+/// A `#RRGGBB` text (with or without the hash, either case) as opaque ARGB.
+fn parse_hex(text: &str) -> Option<u32> {
+    let trimmed = text.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(hex, 16)
+        .ok()
+        .map(|rgb| 0xFF00_0000 | rgb)
+}
+
+/// One channel row: the caller's name and number around a real XSmall
+/// Material slider whose solid rail is the channel at its current value.
+/// The slider owns interaction, focus, keyboard, the value bubble and
+/// accessibility; the rail only colors it.
+#[allow(clippy::too_many_arguments)]
+fn channel_row(
+    name: &'static str,
+    bar: &Entity<SliderState>,
+    label: SharedString,
+    value: SharedString,
+    rail: Rgba,
+    live: bool,
+    disabled: bool,
+    preview: Option<InteractionPreview>,
+) -> AnyElement {
+    let ink = if live {
+        color(ColorRole::ON_SURFACE_VARIANT)
+    } else {
+        state::disabled(color(ColorRole::ON_SURFACE_VARIANT))
+    };
+    let value_ink = if live {
+        color(ColorRole::ON_SURFACE)
+    } else {
+        state::disabled(color(ColorRole::ON_SURFACE))
+    };
+    div()
+        .flex()
+        .items_center()
+        .h(rem(ROW_H))
+        .gap(rem(12.))
+        .child(
+            div()
+                .w(rem(24.))
+                .flex_shrink_0()
+                .text_color(ink)
+                .map(|d| type_style(d, TypeRole::LabelLarge))
+                .child(label.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .debug_selector(move || name.into())
+                .child(
+                    MaterialSlider::new(bar, label)
+                        .size(SliderSize::XSmall)
+                        .track_colors(rail, rail)
+                        .disabled(disabled)
+                        .when_some(preview, |slider, state| slider.preview_state(state)),
+                ),
+        )
+        .child(
+            div()
+                .w(rem(48.))
+                .flex_shrink_0()
+                .flex()
+                .justify_end()
+                .text_color(value_ink)
+                .map(|d| type_style(d, TypeRole::LabelLarge))
+                .child(value),
+        )
+        .into_any_element()
+}
+
+/// One preset swatch: a circle of the preset color with a primary ring when
+/// it is the picked color. A real button, so pointer, Enter, Space, focus
+/// and its name are the button's own.
+#[allow(clippy::too_many_arguments)]
+fn preset_swatch(
+    index: usize,
+    preset: u32,
+    selected: bool,
+    focus: FocusHandle,
+    picker: &Entity<ColorPickerState>,
+    live: bool,
+    window: &mut Window,
+) -> AnyElement {
+    let id =
+        ElementId::Name(format!("color-swatch-{}-{index}", picker.entity_id().as_u64()).into());
+    let dot = div()
+        .size(rem(SWATCH))
+        .rounded_full()
+        .bg(rgba_of(preset))
+        .border(rem(if selected { 2. } else { 1. }))
+        .border_color(if selected {
+            color(ColorRole::PRIMARY)
+        } else {
+            color(ColorRole::OUTLINE_VARIANT)
+        })
+        .when(!live, |dot| dot.opacity(state::DISABLED_CONTENT));
+    let mut button = Button::new(id)
+        .when(cfg!(test), |button| {
+            button.debug_selector(move || format!("color-swatch-{index}"))
+        })
+        .accessibility_label(ColorPickerState::hex(preset))
+        .disabled(!live)
+        .tab_stop(live)
+        .child(dot);
+    if live {
+        let select = preset;
+        button = button
+            .track_focus(&focus)
+            .cursor_pointer()
+            .on_click(
+                window.listener_for(picker, move |picker, _: &ClickEvent, window, cx| {
+                    picker.set_argb(select, window, cx);
+                }),
+            );
+    }
+    ButtonFocusRing::resolved(button, live && focus.is_focused(window), rem(SWATCH / 2.))
+        .into_any_element()
+}
+
+/// A color picker: a preview bar with its hex value, an optional preset
+/// palette, red, green and blue channel sliders, and a hex field.
+/// Controlled: the caller owns the [`ColorPickerState`]; edits emit
 /// [`ColorPickerEvent::Change`].
 #[derive(gpui::IntoElement)]
 pub struct ColorPicker {
@@ -254,7 +422,8 @@ pub struct ColorPicker {
 }
 
 impl ColorPicker {
-    /// `state` supplies the color; the picker never holds one itself.
+    /// `state` supplies the color and the palette; the picker never holds
+    /// one itself.
     pub fn new(id: impl Into<ElementId>, state: &Entity<ColorPickerState>) -> Self {
         Self {
             id: id.into(),
@@ -277,143 +446,133 @@ impl ColorPicker {
     }
 }
 
-/// The rail color of one strip at a range fraction: the hue wheel at
-/// fixed vivid chroma and tone, or the chroma and tone ramps through the
-/// picker's current color.
-fn rail_color(kind: ColorChannel, h: f64, c: f64, t: f64, fraction: f32) -> Rgba {
-    let f = fraction as f64;
-    let argb = match kind {
-        ColorChannel::Hue => Hct::from_hct(f * 360., HUE_STRIP_CHROMA, HUE_STRIP_TONE),
-        ColorChannel::Chroma => Hct::from_hct(h, f * CHROMA_MAX, t),
-        ColorChannel::Tone => Hct::from_hct(h, c, f * TONE_MAX),
-    }
-    .argb();
-    rgba_of(argb)
-}
-
-/// One HCT channel row: the caller's name and number around a real
-/// XSmall Material slider painting the channel's gradient as its rail.
-/// The slider owns interaction, focus, keyboard, the value bubble and
-/// accessibility; the gradient only colors its rail.
-#[allow(clippy::too_many_arguments)]
-fn channel_row(
-    name: &'static str,
-    bar: &Entity<SliderState>,
-    label: SharedString,
-    value: SharedString,
-    gradient: impl Fn(f32) -> Rgba + 'static,
-    disabled: bool,
-    preview: Option<InteractionPreview>,
-) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .h(rem(ROW_H))
-        .gap(rem(12.))
-        .child(
-            div()
-                .w(rem(64.))
-                .flex_shrink_0()
-                .text_color(color(ColorRole::ON_SURFACE_VARIANT))
-                .map(|d| type_style(d, TypeRole::LabelLarge))
-                .child(label.clone()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .h_full()
-                .when(cfg!(test), |strip| {
-                    strip.debug_selector(move || name.into())
-                })
-                .child(
-                    MaterialSlider::new(bar, label)
-                        .size(SliderSize::XSmall)
-                        .track_gradient(gradient)
-                        .disabled(disabled)
-                        .when_some(preview, |slider, state| slider.preview_state(state)),
-                ),
-        )
-        .child(
-            div()
-                .w(rem(48.))
-                .flex_shrink_0()
-                .flex()
-                .justify_end()
-                .text_color(color(ColorRole::ON_SURFACE))
-                .map(|d| type_style(d, TypeRole::LabelLarge))
-                .child(value),
-        )
-        .into_any_element()
-}
-
 impl RenderOnce for ColorPicker {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let s = self.state.read(cx);
         let labels = s.labels.clone();
         let argb = s.current;
         let live = self.preview.is_none() && !self.disabled;
         let hex = ColorPickerState::hex(argb);
-        let h = f64::from(s.channels[0].read(cx).value().start());
-        let c = f64::from(s.channels[1].read(cx).value().start());
-        let t = f64::from(s.channels[2].read(cx).value().start());
+        let (r, g, b) = rgb_of(argb);
+        let values = [u32::from(r), u32::from(g), u32::from(b)];
+        let names = [
+            labels.red.clone(),
+            labels.green.clone(),
+            labels.blue.clone(),
+        ];
+        let kinds = [ColorChannel::Red, ColorChannel::Green, ColorChannel::Blue];
         let states = [
             s.channels[0].clone(),
             s.channels[1].clone(),
             s.channels[2].clone(),
         ];
-        let values = [h as u32, c as u32, t as u32];
-        let names = [
-            labels.hue.clone(),
-            labels.chroma.clone(),
-            labels.tone.clone(),
+        let rails = [
+            Rgba {
+                r: f32::from(r) / 255.,
+                g: 0.,
+                b: 0.,
+                a: 1.,
+            },
+            Rgba {
+                r: 0.,
+                g: f32::from(g) / 255.,
+                b: 0.,
+                a: 1.,
+            },
+            Rgba {
+                r: 0.,
+                g: 0.,
+                b: f32::from(b) / 255.,
+                a: 1.,
+            },
         ];
-        let kinds = [ColorChannel::Hue, ColorChannel::Chroma, ColorChannel::Tone];
         let mut rows = Vec::with_capacity(3);
         for i in 0..3 {
-            let kind = kinds[i];
             rows.push(channel_row(
-                match kind {
-                    ColorChannel::Hue => "color-strip-hue",
-                    ColorChannel::Chroma => "color-strip-chroma",
-                    ColorChannel::Tone => "color-strip-tone",
+                match kinds[i] {
+                    ColorChannel::Red => "color-strip-red",
+                    ColorChannel::Green => "color-strip-green",
+                    ColorChannel::Blue => "color-strip-blue",
                 },
                 &states[i],
                 names[i].clone(),
                 (labels.number)(values[i]),
-                move |f| rail_color(kind, h, c, t, f),
+                rails[i],
+                live,
                 self.disabled,
                 self.preview,
             ));
         }
-        let swatch = div()
-            .id((self.id.clone(), "swatch"))
-            .size(rem(SWATCH))
-            .flex_shrink_0()
-            .rounded(rem(f32::from(RADIUS_MEDIUM)))
+        let preview = div()
+            .id((self.id.clone(), "preview"))
+            .w_full()
+            .h(rem(PREVIEW_H))
+            .rounded(rem(f32::from(RADIUS_LARGE)))
             .bg(rgba_of(argb))
             .role(Role::Image)
-            .aria_label(labels.selected.clone());
+            .aria_label(labels.selected.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .text_color(preview_ink(argb))
+                    .map(|d| type_style(d, TypeRole::TitleLarge))
+                    .child(hex.clone()),
+            )
+            .when(!live, |bar| bar.opacity(state::DISABLED_CONTENT));
+        let palette = (!s.palette.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(rem(8.))
+                .child(
+                    div()
+                        .text_color(if live {
+                            color(ColorRole::ON_SURFACE_VARIANT)
+                        } else {
+                            state::disabled(color(ColorRole::ON_SURFACE_VARIANT))
+                        })
+                        .map(|d| type_style(d, TypeRole::LabelLarge))
+                        .child(labels.palette.clone()),
+                )
+                .child(div().flex().flex_wrap().gap(rem(12.)).children(
+                    s.palette.iter().zip(s.swatches.iter()).enumerate().map(
+                        |(i, (&preset, focus))| {
+                            preset_swatch(
+                                i,
+                                preset,
+                                preset == argb,
+                                focus.clone(),
+                                &self.state,
+                                live,
+                                window,
+                            )
+                        },
+                    ),
+                ))
+        });
+        let draft = s.hex.read(cx).value();
+        let hex_invalid = parse_hex(draft.as_ref()).is_none() && !draft.trim().is_empty();
+        let mut hex_field = TextField::new((self.id.clone(), "hex"), &s.hex)
+            .outlined()
+            .label(labels.hexadecimal.clone())
+            .w_full()
+            .error(hex_invalid)
+            .disabled(!live);
+        if let Some(state) = self.preview {
+            hex_field = hex_field.preview_state(state);
+        }
         div()
             .id(self.id)
             .w_full()
             .flex()
             .flex_col()
-            .gap(rem(8.))
-            .when(!live, |root| root.opacity(state::DISABLED_CONTENT))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(rem(12.))
-                    .child(swatch)
-                    .child(
-                        div()
-                            .text_color(color(ColorRole::ON_SURFACE))
-                            .map(|d| type_style(d, TypeRole::TitleLarge))
-                            .child(hex),
-                    ),
-            )
+            .gap(rem(16.))
+            .child(preview)
+            .children(palette)
             .children(rows)
+            .child(hex_field)
             .into_any_element()
     }
 }

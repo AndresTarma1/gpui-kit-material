@@ -318,7 +318,7 @@ pub static CATALOG: &[Entry] = &[
         "color-picker",
         "Color picker",
         SelectionInput,
-        "Choose a color by hue, chroma and tone.",
+        "Choose a color from presets, RGB sliders or a hex value.",
         spec("color-picker"),
         Some(&playgrounds::color_picker::PLAYGROUND),
     ),
